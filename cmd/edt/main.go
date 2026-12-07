@@ -1,5 +1,5 @@
-// Command edt is Ervin Dev Tools: containers, databases, phones and emulators for any project folder, in a
-// window of the browser that is already on the computer.
+// Command edt is Ervin Dev Tools: containers, databases, phones and emulators for any project folder, in its own
+// window (built with -tags window), or a window of the browser that is already on the computer.
 package main
 
 import (
@@ -121,7 +121,13 @@ func browsers() []string {
 	return found
 }
 
-// openWindow opens the page as its own app window (Chrome, Edge or Brave), or in the default browser.
+// ownWindow says whether the page opens in the app's own window: built with one, and not set to the browser.
+func ownWindow() bool {
+	window := config.Load().Window
+	return nativeWindow && (window == "" || window == "app")
+}
+
+// openWindow opens the page as an app window of Chrome, Edge or Brave, or in the default browser.
 func openWindow(url string) {
 	if window := config.Load().Window; window == "" || window == "app" {
 		for _, browser := range browsers() {
@@ -172,6 +178,22 @@ func call(r *running, path string) error {
 	return nil
 }
 
+// showWindow asks the running app to show its own window again; false when it has none.
+func showWindow(r *running) bool {
+	request, _ := http.NewRequest("POST", fmt.Sprintf("http://127.0.0.1:%d/api/window/show", r.port), bytes.NewReader([]byte("{}")))
+	request.Header.Set("X-EDT-Token", server.Token())
+	request.Header.Set("Content-Type", "application/json")
+	response, err := (&http.Client{Timeout: 10 * time.Second}).Do(request)
+	if err != nil {
+		return false
+	}
+	defer response.Body.Close()
+	var answer struct {
+		Shown bool `json:"shown"`
+	}
+	return response.StatusCode == 200 && json.NewDecoder(response.Body).Decode(&answer) == nil && answer.Shown
+}
+
 func main() {
 	if len(os.Args) > 1 {
 		if run, ok := api.Commands[os.Args[1]]; ok {
@@ -209,9 +231,19 @@ func main() {
 		if o.folder != "" {
 			_ = call(existing, "/api/workspaces/reload")
 		}
-		if o.serverOnly {
+		switch {
+		case o.serverOnly:
 			fmt.Println(existing.url)
-		} else {
+		case ownWindow():
+			if showWindow(existing) {
+				return
+			}
+			// The running server has no window of its own (it runs as --server): a window on it, in this process.
+			if err := runWindow(existing.url, nil); err != nil {
+				fmt.Fprintln(os.Stderr, "edt:", err)
+				os.Exit(1)
+			}
+		default:
 			openWindow(existing.url)
 		}
 		return
@@ -224,19 +256,40 @@ func main() {
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	go func() { <-signals; close(stop) }()
-	ready := func(s *server.Server) {
-		if o.serverOnly {
-			fmt.Println("Ervin Dev Tools: " + s.URL(true))
-		} else {
-			openWindow(s.URL(true))
-		}
-	}
 	// --server runs until stopped; a window's server quits on its own once no window has asked anything for a while.
 	idle := 20
 	if o.serverOnly {
 		idle = 0
 	}
-	if err := server.Serve(port, idle, ready, stop); err != nil {
+	if o.serverOnly || !ownWindow() {
+		ready := func(s *server.Server) {
+			if o.serverOnly {
+				fmt.Println("Ervin Dev Tools: " + s.URL(true))
+			} else {
+				openWindow(s.URL(true))
+			}
+		}
+		if err := server.Serve(port, idle, ready, stop); err != nil {
+			fmt.Fprintln(os.Stderr, "edt:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	// The own window runs on the main thread, the server next to it. Closing the window hides it and leaves the
+	// server up for a while, as with a browser window: opening the app again shows the window at once.
+	urls, served, stopped := make(chan string, 1), make(chan error, 1), make(chan struct{})
+	go func() {
+		served <- server.Serve(port, idle, func(s *server.Server) { urls <- s.URL(true) }, stop)
+		close(stopped)
+	}()
+	select {
+	case url := <-urls:
+		if err := runWindow(url, stopped); err != nil {
+			fmt.Fprintln(os.Stderr, "edt:", err)
+		}
+	case <-stopped:
+	}
+	if err := <-served; err != nil {
 		fmt.Fprintln(os.Stderr, "edt:", err)
 		os.Exit(1)
 	}

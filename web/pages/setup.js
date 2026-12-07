@@ -53,7 +53,7 @@
       await api.post('/api/settings', { light_mode: e.target.checked }); toast(e.target.checked ? 'Light mode on' : 'Light mode off', 'ok');
     } });
     const windowMode = h('select', { onchange: async (e) => { await api.post('/api/settings', { window: e.target.value }); toast('Used the next time the panel opens.', 'ok'); } },
-      h('option', { value: 'app', selected: settings.window === 'app' }, 'its own window (Chrome / Edge app mode)'),
+      h('option', { value: 'app', selected: settings.window === 'app' }, 'its own window'),
       h('option', { value: 'browser', selected: settings.window === 'browser' }, 'a tab in the default browser'));
     clear(ctx.data.settings, h('div', { class: 'stack' },
       h('label', { class: 'check' }, light, h('b', null, 'Light mode')),

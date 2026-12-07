@@ -58,7 +58,7 @@ JS, CSS) and the JSON API stay the same, so `tests/smoke.py` checks that the Go 
 | Phone, emulator, iOS | core/android.py, ios.py, api/mobile.py | internal/mobile | done (GET answers equal to Python on three projects; test_mobile.py ported: 36 Go tests) |
 | Project setup | core/blueprint.py, api/wizard.py | internal/blueprint, internal/omap | done (wizard and preview answers equal to Python on four folders and 18 forms; test_blueprint.py ported: 25 Go tests; Compose accepts the written file) |
 | Go unit tests (port of tests/test_*.py) | tests/ | *_test.go | done (every Python test file ported; `go test -race ./...` clean) |
-| Own window | (Chrome `--app` mode) | cmd/edt | next: before the installers, because a web view needs cgo and builds per system |
+| Own window | (Chrome `--app` mode) | cmd/edt (window_native.go) | done on Linux (Wails v3.1, GTK3 / WebKitGTK 4.1: opens, hides on close, shows again on the next start, quits with the server); the Windows build compiles from Linux; macOS untested |
 | Installers, CI (setup-go), release builds + checksums, Mac/Windows notes | install.sh, install.ps1, ci.yml | | to do |
 
 Notes for whoever continues:
@@ -77,6 +77,22 @@ Notes for whoever continues:
 - Objects whose key order the page or a written file shows (the setup's catalog, the emulator's screens, a Compose
   file, .edt.json, app.json) are `omap.Map`, not Go maps: a Go map's JSON keys come out sorted. `omap.Parse` reads
   JSON keeping its order, so a file can be changed and written back as it was.
+- Builds. `go build ./cmd/edt` has no own window: the page opens in Chrome's app mode or a browser tab (what the
+  smoke test and CI tests use). The own window is `-tags window`, through Wails v3:
+  - Linux: `go build -tags window,gtk3,production ./cmd/edt`, with cgo and `libgtk-3-dev libwebkit2gtk-4.1-dev` to
+    build; users need only `libwebkit2gtk-4.1-0`, which desktop Ubuntu, Mint, Debian 12+ and Fedora have. GTK3 over
+    Wails' default GTK4 / WebKitGTK 6.0: more systems have it.
+  - Windows: `GOOS=windows go build -tags window,production ./cmd/edt`, no cgo, so it builds on Linux too; WebView2
+    comes with Windows 10 and 11.
+  - macOS: `go build -tags window,production ./cmd/edt` on a Mac (cgo, Xcode command line tools).
+  - Without `production` Wails runs in its debug mode (developer tools in the window). `EDT_WINDOW_DEBUG=1` shows
+    Wails' own log lines.
+  - Wails' `purego` mode (no cgo on Linux and macOS, so every build from one machine) is still marked
+    experimental; worth a look when it is not.
+- The window and the server: `edt` starts the server and its window in one process. Closing the window hides it;
+  the server stays up as it did for a browser window and quits after 20 idle minutes, `--stop`, the page's Stop or a
+  signal (the window goes with it). Starting `edt` again asks the running server to show its window
+  (`POST /api/window/show`); a server started with `--server` has none, so the new process opens a window on it.
 - Test a build without touching the installed app: `go build -o /tmp/edt ./cmd/edt && EDT_BINARY=/tmp/edt python3 tests/smoke.py`
   (the smoke test uses its own config, cache and port 47990).
 
