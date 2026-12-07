@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ervin-dev-tools"
+dynamic = ["version"]
+description = "One light window for a project's containers, databases, phones, emulators and scripts. No Docker Desktop, no Android Studio."
+readme = "README.md"
+license = {text = "MIT"}
+authors = [{name = "Ervin Cajic"}]
+requires-python = ">=3.9"
+dependencies = []
+keywords = ["docker", "compose", "colima", "database", "android", "emulator", "adb", "developer-tools"]
+classifiers = [
+  "Environment :: Web Environment",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: MacOS",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Topic :: Software Development",
+]
+
+[project.urls]
+Homepage = "https://github.com/ahmedturbe/ervin-dev-tools"
+
+[project.scripts]
+ervin-dev-tools = "ervin_dev_tools.main:main"
+edt = "ervin_dev_tools.main:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "ervin_dev_tools.__version__"}
+
+[tool.setuptools.packages.find]
+include = ["ervin_dev_tools*"]
+
+[tool.setuptools.package-data]
+ervin_dev_tools = ["web/*", "web/pages/*", "presets/*.json", "plugins/*.js"]

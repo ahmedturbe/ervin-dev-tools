@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }} · Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.9", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Smoke test (real server, every page)
+        run: python tests/smoke.py
+
+  # The Python a macOS launcher really gets: Apple's /usr/bin/python3 (3.9 from the command line tools), with the
+  # bare PATH that Finder and the Dock give an app.
+  macos-system-python:
+    name: macOS · Apple's own Python, installed launcher
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests with /usr/bin/python3
+        run: /usr/bin/python3 --version && /usr/bin/python3 -m unittest discover -s tests
+      - name: Smoke test with a bare PATH
+        run: env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin /usr/bin/python3 tests/smoke.py
+      - name: Install and start the app's own launcher
+        run: |
+          PATH=/usr/bin:/bin:/usr/sbin:/sbin ./install.sh --no-open
+          APP="$HOME/Applications/Ervin Dev Tools.app"
+          plutil -lint "$APP/Contents/Info.plist"
+          env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin "$APP/Contents/MacOS/ervin-dev-tools" --version
+          grep "ervin-dev-tools" "$HOME/Library/Logs/ervin-dev-tools.log"
+          "$HOME/.local/bin/edt" --version
+          ./install.sh --remove
+
+  install-linux:
+    name: Linux · installer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash -n install.sh
+      - run: ./install.sh --no-open && ~/.local/bin/edt --version && ~/.local/bin/ervin-dev-tools --version
+      - run: desktop-file-validate ~/.local/share/applications/ervin-dev-tools.desktop || true
+      - run: ./install.sh --remove && test ! -e ~/.local/bin/edt
+
+  install-windows:
+    name: Windows · installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install, run the edt command, remove
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -NoOpen
+          & "$env:LOCALAPPDATA\ervin-dev-tools\bin\edt.cmd" --version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if (-not (Test-Path ([Environment]::GetFolderPath('Programs') + '\Ervin Dev Tools.lnk'))) { exit 1 }
+          powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Remove
