@@ -156,11 +156,14 @@ class DockerTestCase(unittest.TestCase):
         return self.fake
 
     def setUp(self):
-        self.saved = (plat.run, compose._engine, compose.engine, plat.MAC, plat.LINUX, plat.WINDOWS)
+        self.saved = (plat.run, compose._engine, compose.engine, plat.MAC, plat.LINUX, plat.WINDOWS, plat.HOME)
+        # The backup folders are made under the test's own home: on a Mac a temporary folder is outside the real
+        # home, where backups are refused, and nothing may land in the real one.
+        plat.HOME = TMP
         dockerctl.forget()
 
     def tearDown(self):
-        plat.run, compose._engine, compose.engine, plat.MAC, plat.LINUX, plat.WINDOWS = self.saved
+        plat.run, compose._engine, compose.engine, plat.MAC, plat.LINUX, plat.WINDOWS, plat.HOME = self.saved
         dockerctl.forget()
 
 
@@ -519,6 +522,15 @@ class WslTest(DockerTestCase):
         self.assertEqual((tail[0], tail[1:3], tail[4:]), ("alpine", ["tar", "czf"], ["-C", "/from", "."]))
         self.assertTrue(tail[3].startswith("/to/old_data-") and tail[3].endswith(".tar.gz"))
         self.assertNotIn("chown", " ".join(plan["argv"]), "no chown through WSL")
+
+    def test_a_mac_backup_stays_in_the_home_folder(self):
+        self.use(docker_answers())
+        plat.MAC, plat.LINUX, plat.WINDOWS = True, False, False
+        outside = tempfile.mkdtemp()
+        with self.assertRaises(dockerctl.DockerError) as caught:
+            dockerctl.backup_plan("shop_pgdata", outside)
+        self.assertIn("home folder", str(caught.exception))
+        self.assertTrue(dockerctl.backup_plan("shop_pgdata", tempfile.mkdtemp(dir=TMP))["file"].endswith(".tar.gz"))
 
     def test_podman_backup_names_the_registry(self):
         self.use(podman_answers(), argv=PODMAN, name="Podman")

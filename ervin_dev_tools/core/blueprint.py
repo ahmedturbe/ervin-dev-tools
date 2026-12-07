@@ -627,7 +627,11 @@ def public(result: dict) -> dict:
 # Running a plan (as a job) ----------------------------------------------------------------------------------------
 
 def _say(text: str) -> None:
-    print(text, flush=True)
+    try:
+        print(text, flush=True)
+    except UnicodeEncodeError:  # a console in an old code page (Windows): ─ and ✓ become ?
+        encoding = getattr(sys.stdout, "encoding", None) or "ascii"
+        print(text.encode(encoding, "replace").decode(encoding), flush=True)
 
 
 def _write_files(result: dict) -> None:
