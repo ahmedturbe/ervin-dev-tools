@@ -13,7 +13,11 @@ JS, CSS) and the JSON API stay the same, so `tests/smoke.py` checks that the Go 
 - Plugins are dropped (the only one was project-specific).
 - Databases: Compose services keep the client inside their container (`docker compose exec psql|mysql|redis-cli`);
   connections from .env files and saved connections use Go drivers (pgx, go-sql-driver/mysql, go-redis,
-  modernc.org/sqlite: no cgo) and golang.org/x/crypto/ssh for tunnels, so no client is needed on the computer.
+  ncruces/go-sqlite3: no cgo) and golang.org/x/crypto/ssh for tunnels, so no client is needed on the computer.
+  Each driver gives the text the client in the container prints (pgx simple protocol with raw values; MySQL raw
+  bytes, binary as 0x… hex; Redis protocol 2), and a server's error reads the way psql or mysql print it, so
+  both ways give the same answer. SQLite uses ncruces (SQLite compiled to WebAssembly) and not modernc.org/sqlite,
+  which turns DATE/DATETIME/TIMESTAMP text into times and loses the stored text.
 - Unsigned downloads: README and release notes say plainly why macOS / Windows warn (no paid Apple or Microsoft
   signing), how to open the app, and the install commands that avoid the warning; checksums with every release.
 - After parity: a colour pass on the page. Blue = your next step, green = running, amber = needs you,
@@ -28,8 +32,9 @@ JS, CSS) and the JSON API stay the same, so `tests/smoke.py` checks that the Go 
 | ping, quit, system, settings, tools, folders, project, open, overview, jobs | api/system, files, overview, jobs | internal/routes | done (smoke: 200) |
 | tasks, git, ports, containers | api/tasks, git, ports, containers | internal/routes | done (GET and POST answers equal to Python on four projects) |
 | Docker page | core/dockerctl.py, api/docker.py | internal/dockerctl | done (GET answers equal to Python on a real engine; test_docker.py ported: 39 Go tests) |
-| Database (+ v0.2) | core/db.py, api/database.py | internal/db | next |
-| Phone, emulator, iOS | core/android.py, ios.py, api/mobile.py | internal/mobile | to do |
+| Database | core/db.py, api/database.py | internal/db | done (answers equal to Python on SQLite and the live stack; test_db.py ported; live tests check container = direct) |
+| Database studio (v0.2) | | internal/db | after parity |
+| Phone, emulator, iOS | core/android.py, ios.py, api/mobile.py | internal/mobile | next |
 | Project setup | core/blueprint.py, api/wizard.py | internal/blueprint | to do |
 | Go unit tests (port of tests/test_*.py) | tests/ | *_test.go | to do |
 | Installers, CI (setup-go), release builds + checksums, Mac/Windows notes | install.sh, install.ps1, ci.yml | | to do |
@@ -48,5 +53,8 @@ Notes for whoever continues:
 ## Testing
 
 - Unit tests per package (`go test ./...`), ported from `tests/test_*.py`.
-- `tests/live/compose.yaml`: Postgres, MySQL and Redis for the live database tests (no volumes).
+- `tests/live/compose.yaml`: Postgres, MySQL and Redis for the live database tests (no volumes):
+  `docker compose -f tests/live/compose.yaml up -d --wait`, then
+  `EDT_DB_SELFTEST=$PWD/tests/live go test ./internal/db -run Live -v`. Each database is asked through its
+  container and directly over its published port; the two answers must be equal.
 - `tests/smoke.py` against the Go binary until it is ported to Go.

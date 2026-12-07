@@ -17,6 +17,7 @@ import (
 
 	"github.com/ahmedturbe/ervin-dev-tools/internal/api"
 	"github.com/ahmedturbe/ervin-dev-tools/internal/config"
+	_ "github.com/ahmedturbe/ervin-dev-tools/internal/db"
 	_ "github.com/ahmedturbe/ervin-dev-tools/internal/dockerctl"
 	"github.com/ahmedturbe/ervin-dev-tools/internal/plat"
 	_ "github.com/ahmedturbe/ervin-dev-tools/internal/routes"
