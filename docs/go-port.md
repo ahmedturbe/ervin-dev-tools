@@ -21,18 +21,25 @@ JS, CSS) and the JSON API stay the same, so `tests/smoke.py` checks that the Go 
 
 ## Status
 
-| Part | Python | Go | Who |
+| Part | Python | Go | State |
 |---|---|---|---|
-| plat, config, project, detect, jobs, compose, scripts, presets | core/*.py | internal/… | main session |
-| server, API registry, main (window, --server, --stop) | server.py, api/__init__.py, main.py | internal/server, cmd/edt | main session |
-| system, files, overview, jobs, tasks, git, ports APIs | api/*.py | internal/api | main session |
-| Docker page + containers | dockerctl.py, api/docker.py, api/containers.py | internal/dockerctl | agent |
-| Database (+ v0.2: changes, saved connections, SSH, import/export) | db.py, api/database.py | internal/db | agent |
-| Phone, emulator, iOS | android.py, ios.py, api/mobile.py | internal/mobile | agent |
-| Project setup | blueprint.py, api/wizard.py | internal/blueprint | agent |
-| Installers, CI, release builds (6 targets + checksums) | install.sh, install.ps1, ci.yml | | main session |
+| plat, config, detect, jobs, compose, scripts, presets, project | core/*.py | internal/… | done (scan checked against Python on a real project) |
+| server, API registry, `edt` command | server.py, api/__init__.py, main.py | internal/server, internal/api, cmd/edt | done |
+| ping, quit, system, settings, tools, folders, project, open, overview, jobs | api/system, files, overview, jobs | internal/routes | done (smoke: 200) |
+| tasks, git, ports, containers | api/tasks, git, ports, containers | internal/routes | next |
+| Docker page | core/dockerctl.py, api/docker.py | internal/dockerctl | to do |
+| Database (+ v0.2) | core/db.py, api/database.py | internal/db | to do |
+| Phone, emulator, iOS | core/android.py, ios.py, api/mobile.py | internal/mobile | to do |
+| Project setup | core/blueprint.py, api/wizard.py | internal/blueprint | to do |
+| Go unit tests (port of tests/test_*.py) | tests/ | *_test.go | to do |
+| Installers, CI (setup-go), release builds + checksums, Mac/Windows notes | install.sh, install.ps1, ci.yml | | to do |
 
-Nothing is ported yet: the next step is the foundation (first row) and the server.
+Notes for whoever continues:
+- A big module registers its routes in its own package (`api.Route` in `init`) and is imported with `_` in cmd/edt.
+- Handlers return `(any, error)`; `api.Fail(...)` is a 400 with a message for the page, `api.FailStatus(404, ...)` another status.
+- JSON shapes must match the Python answers: the page (web/) is unchanged. Lists are `[]`, never `null`.
+- Test a build without touching the installed app: `go build -o /tmp/edt ./cmd/edt && EDT_BINARY=/tmp/edt python3 tests/smoke.py`
+  (the smoke test uses its own config, cache and port 47990).
 
 ## Testing
 
