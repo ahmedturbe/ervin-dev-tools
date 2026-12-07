@@ -26,6 +26,9 @@ jobs:
         include:
           - os: ubuntu-24.04
             python: "3.9"
+          # Apple silicon runners are often short: an Intel Mac too, so a run always has a Mac in it.
+          - os: macos-15-intel
+            python: "3.13"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -39,9 +42,13 @@ jobs:
   # The Python a macOS launcher really gets: Apple's /usr/bin/python3 (3.9 from the command line tools), with the
   # bare PATH that Finder and the Dock give an app.
   macos-system-python:
-    name: macOS · Apple's own Python, installed launcher
-    runs-on: macos-latest
+    name: ${{ matrix.os }} · Apple's own Python, installed launcher
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
     steps:
       - uses: actions/checkout@v4
       - name: Unit tests with /usr/bin/python3
