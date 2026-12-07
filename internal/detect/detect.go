@@ -382,6 +382,12 @@ func MakeTargets(text string) []Target {
 	return targets
 }
 
+// PackageManager is the manager a Node package uses: its packageManager field, else its lockfile (here or in the
+// project's root), else npm.
+func PackageManager(folder, root string, pkg map[string]any) string {
+	return packageManager(folder, root, pkg)
+}
+
 func packageManager(folder, root string, pkg map[string]any) string {
 	declared := strings.SplitN(str(pkg["packageManager"]), "@", 2)[0]
 	switch declared {

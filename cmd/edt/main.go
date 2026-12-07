@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/ahmedturbe/ervin-dev-tools/internal/api"
+	_ "github.com/ahmedturbe/ervin-dev-tools/internal/blueprint"
 	"github.com/ahmedturbe/ervin-dev-tools/internal/config"
 	_ "github.com/ahmedturbe/ervin-dev-tools/internal/db"
 	_ "github.com/ahmedturbe/ervin-dev-tools/internal/dockerctl"

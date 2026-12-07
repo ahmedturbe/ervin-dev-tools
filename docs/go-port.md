@@ -23,6 +23,27 @@ JS, CSS) and the JSON API stay the same, so `tests/smoke.py` checks that the Go 
 - After parity: a colour pass on the page. Blue = your next step, green = running, amber = needs you,
   red = deletes or failed, grey = idle.
 
+## After parity (decided 7 Dec)
+
+1. Own window. `edt` opens a native window (the system's web view: WebKitGTK on Linux, WebView2 on Windows,
+   WKWebView on macOS) on the same local server and page, instead of Chrome's `--app` mode or a browser tab;
+   `edt --server` stays for a browser. Library (Wails or webview/webview_go) is chosen when we get there: the one that
+   opens the http://127.0.0.1 page most simply. A web view needs cgo on Linux and macOS, so release builds are made
+   on each system (a CI matrix) instead of cross-compiled: settle this before the installers. Linux needs
+   libwebkit2gtk-4.1 (most desktops have it; the installer says how to get it).
+2. The colour pass (above).
+3. Database: write and import.
+   - Read only stays the default; writing is switched on per database for the session, with a red "Writing" badge.
+   - SQL window: several statements, Ctrl+Enter, a history per database, rows affected per statement. DROP,
+     TRUNCATE, DELETE/UPDATE without WHERE and ALTER … DROP ask for the database's name first. Postgres and SQLite
+     run a script in one transaction (all or nothing); MySQL can't undo DDL, and the page says so.
+   - Import a file, as in phpMyAdmin: .sql / .sql.gz runs as a script (streamed to the client in the container);
+     CSV/TSV, .xlsx and JSON show a preview, find the header, separator and column types, then make the table (or
+     add to one) and fill it in batches (COPY on Postgres).
+   - From another source: a table or a query's result copied from one of the project's databases to another; a CSV
+     or JSON from a URL.
+   - Export a table or a result as CSV, JSON or SQL, and offer a backup before a script that changes data.
+
 ## Status
 
 | Part | Python | Go | State |
@@ -35,8 +56,8 @@ JS, CSS) and the JSON API stay the same, so `tests/smoke.py` checks that the Go 
 | Database | core/db.py, api/database.py | internal/db | done (answers equal to Python on SQLite and the live stack; test_db.py ported; live tests check container = direct) |
 | Database studio (v0.2) | | internal/db | after parity |
 | Phone, emulator, iOS | core/android.py, ios.py, api/mobile.py | internal/mobile | done (GET answers equal to Python on three projects; test_mobile.py ported: 36 Go tests) |
-| Project setup | core/blueprint.py, api/wizard.py | internal/blueprint | next |
-| Go unit tests (port of tests/test_*.py) | tests/ | *_test.go | to do |
+| Project setup | core/blueprint.py, api/wizard.py | internal/blueprint, internal/omap | done (wizard and preview answers equal to Python on four folders and 18 forms; test_blueprint.py ported: 25 Go tests; Compose accepts the written file) |
+| Go unit tests (port of tests/test_core.py) | tests/ | *_test.go | next (docker, db, mobile and blueprint are ported) |
 | Installers, CI (setup-go), release builds + checksums, Mac/Windows notes | install.sh, install.ps1, ci.yml | | to do |
 
 Notes for whoever continues:
@@ -49,6 +70,9 @@ Notes for whoever continues:
   (`runCommand`, `CLI`, `getEngine` in dockerctl) and the test swaps them; fixtures go in `testdata/`.
 - Long jobs that ran as `python -m ervin_dev_tools.core.<module> …` (downloads, builds) are `edt <name> …`: a package
   registers them with `api.Command` in `init`, and the page starts `plat.Executable()` with that name.
+- Objects whose key order the page or a written file shows (the setup's catalog, the emulator's screens, a Compose
+  file, .edt.json, app.json) are `omap.Map`, not Go maps: a Go map's JSON keys come out sorted. `omap.Parse` reads
+  JSON keeping its order, so a file can be changed and written back as it was.
 - Test a build without touching the installed app: `go build -o /tmp/edt ./cmd/edt && EDT_BINARY=/tmp/edt python3 tests/smoke.py`
   (the smoke test uses its own config, cache and port 47990).
 
@@ -59,4 +83,6 @@ Notes for whoever continues:
   `docker compose -f tests/live/compose.yaml up -d --wait`, then
   `EDT_DB_SELFTEST=$PWD/tests/live go test ./internal/db -run Live -v`. Each database is asked through its
   container and directly over its published port; the two answers must be equal.
+- `EDT_COMPOSE_CHECK=1 go test ./internal/blueprint -run ComposeReads`: Compose itself reads the stack the setup
+  writes (`docker compose config` only; nothing is started).
 - `tests/smoke.py` against the Go binary until it is ported to Go.

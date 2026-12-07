@@ -235,6 +235,9 @@ type Options struct {
 	Kind          string
 }
 
+// Folder is where the project's job logs and files are kept.
+func (j *Jobs) Folder() string { return j.folder }
+
 // Start runs a command as a job; one that is already running is refused.
 func (j *Jobs) Start(key string, argv []string, title string, opts Options) (Job, error) {
 	j.lock.Lock()

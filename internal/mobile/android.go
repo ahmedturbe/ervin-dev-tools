@@ -29,6 +29,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ahmedturbe/ervin-dev-tools/internal/omap"
 	"github.com/ahmedturbe/ervin-dev-tools/internal/plat"
 )
 
@@ -79,10 +80,11 @@ func nullable(text string) any {
 	return text
 }
 
-var Screens = map[string]map[string]any{
-	"phone": {"width": 1080, "height": 2400, "density": 420, "label": "Phone 1080×2400"},
-	"light": {"width": 720, "height": 1600, "density": 320, "label": "Light 720×1600 (less memory and GPU)"},
-}
+// Screens for a new emulator, in the page's order.
+var Screens = omap.New(
+	"phone", map[string]any{"width": 1080, "height": 2400, "density": 420, "label": "Phone 1080×2400"},
+	"light", map[string]any{"width": 720, "height": 1600, "density": 320, "label": "Light 720×1600 (less memory and GPU)"},
+)
 
 var stateHints = map[string]string{
 	"unauthorized":   "Unlock the phone and tap Allow on “Allow USB debugging?”.",
@@ -971,10 +973,11 @@ func compareFloat(a, b float64) int {
 
 // avdConfig is the two files avdmanager would write, with light defaults.
 func avdConfig(name string, image Image, ram int, screen string) ([]pair, []pair) {
-	size, ok := Screens[screen]
+	found, ok := Screens.Get(screen)
 	if !ok {
-		size = Screens["phone"]
+		found, _ = Screens.Get("phone")
 	}
+	size := found.(map[string]any)
 	home := avdHome()
 	target := "android-" + image.API
 	top := []pair{{"avd.ini.encoding", "UTF-8"}, {"path", filepath.Join(home, name+".avd")},
