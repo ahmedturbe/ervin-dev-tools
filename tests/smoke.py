@@ -101,7 +101,7 @@ def main() -> int:
 
         # The page itself, as the browser loads it.
         for path, kind in (("/index.html", "text/html"), ("/app.js", "application/javascript"), ("/app.css", "text/css"),
-                           ("/icon.svg", "image/svg+xml"), ("application/javascript")):
+                           ("/icon.svg", "image/svg+xml")):
             status, _data, got = client.call("GET", path)
             print(f"{status}        GET {path} [{got}]")
             if status != 200 or not got.startswith(kind):
