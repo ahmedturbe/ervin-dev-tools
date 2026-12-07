@@ -123,11 +123,17 @@ func GetEngine(refresh bool) Engine {
 	return found
 }
 
+// Hooks for tests: what FindCompose runs and looks up.
+var (
+	runCommand = plat.Run
+	which      = plat.Which
+)
+
 // FindCompose says how to call Compose: the `compose` plugin of the engine's CLI, or the standalone
 // `docker-compose` (v2), which is what Homebrew installs: on Apple silicon the docker CLI doesn't find it as a
 // plugin unless the user edits ~/.docker/config.json. Podman: its own `podman compose`, or podman-compose.
 func FindCompose(engineArgv []string) ([]string, string) {
-	plugin := plat.Run(8*time.Second, append(append([]string{}, engineArgv...), "compose", "version", "--short")...)
+	plugin := runCommand(8*time.Second, append(append([]string{}, engineArgv...), "compose", "version", "--short")...)
 	if version := strings.TrimSpace(plugin.Out); plugin.OK() && version != "" {
 		return append(append([]string{}, engineArgv...), "compose"), version
 	}
@@ -139,12 +145,12 @@ func FindCompose(engineArgv []string) ([]string, string) {
 		if strings.HasSuffix(engineArgv[0], "podman") {
 			name = "podman-compose"
 		}
-		if found := plat.Which(name); found != "" {
+		if found := which(name); found != "" {
 			standalone = []string{found}
 		}
 	}
 	if standalone != nil {
-		result := plat.Run(8*time.Second, append(standalone, "version", "--short")...)
+		result := runCommand(8*time.Second, append(standalone, "version", "--short")...)
 		text := strings.TrimPrefix(strings.TrimSpace(result.Out), "v")
 		// Compose v1 (the old Python one) has no `ps --format json` or `config --format json`: not used.
 		if result.OK() && text != "" && !strings.HasPrefix(text, "1.") {

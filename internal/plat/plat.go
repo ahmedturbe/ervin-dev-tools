@@ -348,16 +348,23 @@ const MacJavaStub = "/usr/bin/java"
 
 // JavaOnPath is `java` from PATH, but not macOS's stub when no JDK is installed.
 func JavaOnPath() string {
-	found := Which("java")
+	found := javaWhich("java")
 	if found != "" && Mac {
-		if real, err := filepath.EvalSymlinks(found); err == nil && real == MacJavaStub {
-			if !Exists("/usr/libexec/java_home") || !Run(5*time.Second, "/usr/libexec/java_home").OK() {
-				return ""
-			}
+		if real, err := javaRealPath(found); err == nil && real == MacJavaStub && !javaHomeAnswers() {
+			return ""
 		}
 	}
 	return found
 }
+
+// Hooks for tests: JavaOnPath's lookups.
+var (
+	javaWhich       = Which
+	javaRealPath    = filepath.EvalSymlinks
+	javaHomeAnswers = func() bool {
+		return Exists("/usr/libexec/java_home") && Run(5*time.Second, "/usr/libexec/java_home").OK()
+	}
+)
 
 // Paths -----------------------------------------------------------------------------------------------------------
 
