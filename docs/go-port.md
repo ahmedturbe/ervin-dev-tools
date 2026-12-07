@@ -34,8 +34,8 @@ JS, CSS) and the JSON API stay the same, so `tests/smoke.py` checks that the Go 
 | Docker page | core/dockerctl.py, api/docker.py | internal/dockerctl | done (GET answers equal to Python on a real engine; test_docker.py ported: 39 Go tests) |
 | Database | core/db.py, api/database.py | internal/db | done (answers equal to Python on SQLite and the live stack; test_db.py ported; live tests check container = direct) |
 | Database studio (v0.2) | | internal/db | after parity |
-| Phone, emulator, iOS | core/android.py, ios.py, api/mobile.py | internal/mobile | next |
-| Project setup | core/blueprint.py, api/wizard.py | internal/blueprint | to do |
+| Phone, emulator, iOS | core/android.py, ios.py, api/mobile.py | internal/mobile | done (GET answers equal to Python on three projects; test_mobile.py ported: 36 Go tests) |
+| Project setup | core/blueprint.py, api/wizard.py | internal/blueprint | next |
 | Go unit tests (port of tests/test_*.py) | tests/ | *_test.go | to do |
 | Installers, CI (setup-go), release builds + checksums, Mac/Windows notes | install.sh, install.ps1, ci.yml | | to do |
 
@@ -47,6 +47,8 @@ Notes for whoever continues:
   `ScriptNames` (`detect.KeyOrder`); use that, not a range over `Scripts`.
 - Tests that need an engine, a phone or a tool use a fake: the package keeps what it calls in variables
   (`runCommand`, `CLI`, `getEngine` in dockerctl) and the test swaps them; fixtures go in `testdata/`.
+- Long jobs that ran as `python -m ervin_dev_tools.core.<module> …` (downloads, builds) are `edt <name> …`: a package
+  registers them with `api.Command` in `init`, and the page starts `plat.Executable()` with that name.
 - Test a build without touching the installed app: `go build -o /tmp/edt ./cmd/edt && EDT_BINARY=/tmp/edt python3 tests/smoke.py`
   (the smoke test uses its own config, cache and port 47990).
 

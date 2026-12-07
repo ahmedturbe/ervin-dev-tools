@@ -297,9 +297,11 @@ func Serve(port int, idleMinutes int, ready func(*Server), stop <-chan struct{})
 	writeState(s.Port)
 	done := make(chan struct{})
 	var once atomic.Bool
+	finished := make(chan struct{})
 	shutdown := func() {
 		if once.CompareAndSwap(false, true) {
 			go func() {
+				defer close(finished)
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				defer cancel()
 				_ = s.http.Shutdown(ctx)
@@ -330,6 +332,11 @@ func Serve(port int, idleMinutes int, ready func(*Server), stop <-chan struct{})
 		go ready(s)
 	}
 	err = s.http.Serve(listener)
+	if errors.Is(err, http.ErrServerClosed) {
+		// Serve returns as soon as Shutdown starts; the answers still being written (the quit call's own) finish
+		// before the program may end.
+		<-finished
+	}
 	close(done)
 	ShutdownJobs()
 	clearState()

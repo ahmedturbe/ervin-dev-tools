@@ -19,6 +19,7 @@ import (
 	"github.com/ahmedturbe/ervin-dev-tools/internal/config"
 	_ "github.com/ahmedturbe/ervin-dev-tools/internal/db"
 	_ "github.com/ahmedturbe/ervin-dev-tools/internal/dockerctl"
+	_ "github.com/ahmedturbe/ervin-dev-tools/internal/mobile"
 	"github.com/ahmedturbe/ervin-dev-tools/internal/plat"
 	_ "github.com/ahmedturbe/ervin-dev-tools/internal/routes"
 	"github.com/ahmedturbe/ervin-dev-tools/internal/server"
@@ -171,6 +172,12 @@ func call(r *running, path string) error {
 }
 
 func main() {
+	if len(os.Args) > 1 {
+		if run, ok := api.Commands[os.Args[1]]; ok {
+			plat.PrepareEnvironment()
+			os.Exit(run(os.Args[2:]))
+		}
+	}
 	o, err := parse(os.Args[1:])
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "edt: %v\n\n%s", err, usage)

@@ -17,6 +17,13 @@ var Version = "0.2.0-dev"
 // Quit stops the server; set by the server when it starts.
 var Quit func()
 
+// Commands are long jobs the page starts as `edt <name> …` (a download, a build), so their output shows in the
+// log drawer and the server never waits on them. Each package registers its own in an init function.
+var Commands = map[string]func(args []string) int{}
+
+// Command registers one of them.
+func Command(name string, run func(args []string) int) { Commands[name] = run }
+
 // Error is an answer with a status other than 200 and a message for the page.
 type Error struct {
 	Status  int
