@@ -1,0 +1,1 @@
+[{"Name": "notes_redis", "Driver": "local", "CreatedAt": "2026-11-20T10:00:00.123+01:00", "Labels": {"com.docker.compose.project": "notes"}}, {"Name": "scratch", "Driver": "local", "Labels": {}}]

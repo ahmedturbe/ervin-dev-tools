@@ -1,0 +1,1 @@
+[{"name": "podman", "id": "p1p1p1p1p1p1p1p1p1p1p1p1p1p1p1p1p1p1p1p1p1p1p1p1p1p1p1p1p1p1p1p1", "driver": "bridge", "created": "2026-11-20T10:00:00.123456789+01:00", "internal": false, "labels": {}}, {"name": "notes_default", "id": "p2p2p2p2p2p2p2p2p2p2p2p2p2p2p2p2p2p2p2p2p2p2p2p2p2p2p2p2p2p2p2p2", "driver": "bridge", "labels": {"com.docker.compose.project": "notes"}}]

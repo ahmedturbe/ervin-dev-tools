@@ -27,8 +27,8 @@ JS, CSS) and the JSON API stay the same, so `tests/smoke.py` checks that the Go 
 | server, API registry, `edt` command | server.py, api/__init__.py, main.py | internal/server, internal/api, cmd/edt | done |
 | ping, quit, system, settings, tools, folders, project, open, overview, jobs | api/system, files, overview, jobs | internal/routes | done (smoke: 200) |
 | tasks, git, ports, containers | api/tasks, git, ports, containers | internal/routes | done (GET and POST answers equal to Python on four projects) |
-| Docker page | core/dockerctl.py, api/docker.py | internal/dockerctl | next |
-| Database (+ v0.2) | core/db.py, api/database.py | internal/db | to do |
+| Docker page | core/dockerctl.py, api/docker.py | internal/dockerctl | done (GET answers equal to Python on a real engine; test_docker.py ported: 39 Go tests) |
+| Database (+ v0.2) | core/db.py, api/database.py | internal/db | next |
 | Phone, emulator, iOS | core/android.py, ios.py, api/mobile.py | internal/mobile | to do |
 | Project setup | core/blueprint.py, api/wizard.py | internal/blueprint | to do |
 | Go unit tests (port of tests/test_*.py) | tests/ | *_test.go | to do |
@@ -40,6 +40,8 @@ Notes for whoever continues:
 - JSON shapes must match the Python answers: the page (web/) is unchanged. Lists are `[]`, never `null`.
 - Script order: Go maps forget the order of package.json / composer.json scripts, so `detect` keeps it in
   `ScriptNames` (`detect.KeyOrder`); use that, not a range over `Scripts`.
+- Tests that need an engine, a phone or a tool use a fake: the package keeps what it calls in variables
+  (`runCommand`, `CLI`, `getEngine` in dockerctl) and the test swaps them; fixtures go in `testdata/`.
 - Test a build without touching the installed app: `go build -o /tmp/edt ./cmd/edt && EDT_BINARY=/tmp/edt python3 tests/smoke.py`
   (the smoke test uses its own config, cache and port 47990).
 

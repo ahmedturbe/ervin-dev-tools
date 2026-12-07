@@ -1,0 +1,5 @@
+{"CreatedAt": "2026-12-07 13:44:51.13226618 +0100 CET", "Driver": "bridge", "ID": "n1n1n1n1n1n1n1n1n1n1n1n1n1n1n1n1n1n1n1n1n1n1n1n1n1n1n1n1n1n1n1n1", "Labels": "", "Name": "bridge", "Scope": "local", "Internal": "false"}
+{"Driver": "host", "ID": "n2n2n2n2n2n2n2n2n2n2n2n2n2n2n2n2n2n2n2n2n2n2n2n2n2n2n2n2n2n2n2n2", "Labels": "", "Name": "host", "Scope": "local"}
+{"Driver": "null", "ID": "n3n3n3n3n3n3n3n3n3n3n3n3n3n3n3n3n3n3n3n3n3n3n3n3n3n3n3n3n3n3n3n3", "Labels": "", "Name": "none", "Scope": "local"}
+{"Driver": "bridge", "ID": "n4n4n4n4n4n4n4n4n4n4n4n4n4n4n4n4n4n4n4n4n4n4n4n4n4n4n4n4n4n4n4n4", "Labels": "com.docker.compose.project=shop,com.docker.compose.network=default", "Name": "shop_default", "Scope": "local"}
+{"Driver": "bridge", "ID": "n5n5n5n5n5n5n5n5n5n5n5n5n5n5n5n5n5n5n5n5n5n5n5n5n5n5n5n5n5n5n5n5", "Labels": "", "Name": "leftover", "Scope": "local"}

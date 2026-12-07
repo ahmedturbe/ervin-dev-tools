@@ -1,0 +1,2 @@
+{"Active": "2", "Reclaimable": "5.071GB (81%)", "Size": "6.188GB", "TotalCount": "10", "Type": "Images"}
+{"Active": "1", "Reclaimable": "9.612GB (96%)", "Size": "9.911GB", "TotalCount": "9", "Type": "Local Volumes"}

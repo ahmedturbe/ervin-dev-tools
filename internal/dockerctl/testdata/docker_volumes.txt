@@ -1,0 +1,4 @@
+{"Driver": "local", "Labels": "com.docker.compose.project=shop,com.docker.compose.volume=pgdata", "Name": "shop_pgdata", "Scope": "local", "Size": "N/A"}
+{"Driver": "local", "Labels": "com.docker.compose.project=shop", "Name": "shop_uploads", "Scope": "local"}
+{"Driver": "local", "Labels": "", "Name": "old_data", "Scope": "local"}
+{"Driver": "local", "Labels": "com.docker.volume.anonymous=", "Name": "0000000000000000000000000000000000000000000000000000000000000000", "Scope": "local"}

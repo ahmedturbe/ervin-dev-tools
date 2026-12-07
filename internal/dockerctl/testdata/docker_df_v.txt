@@ -1,0 +1,1 @@
+{"Images": [], "Containers": [], "BuildCache": [], "Volumes": [{"Name": "shop_pgdata", "Links": "1", "Size": "148MB"}, {"Name": "old_data", "Links": "0", "Size": "2.5GB"}]}
