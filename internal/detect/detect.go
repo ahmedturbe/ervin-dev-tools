@@ -51,18 +51,20 @@ type Compose struct {
 
 type Node struct {
 	Dir
-	Name       string         `json:"name"`
-	Manager    string         `json:"manager"`
-	Scripts    map[string]any `json:"scripts"`
-	Kinds      []string       `json:"kinds"`
-	Workspaces bool           `json:"workspaces"`
+	Name        string         `json:"name"`
+	Manager     string         `json:"manager"`
+	Scripts     map[string]any `json:"scripts"`
+	ScriptNames []string       `json:"-"` // the scripts in the file's order (Go maps forget it)
+	Kinds       []string       `json:"kinds"`
+	Workspaces  bool           `json:"workspaces"`
 }
 
 type Composer struct {
 	Dir
-	Name    string            `json:"name"`
-	Scripts map[string]string `json:"scripts"`
-	Laravel bool              `json:"laravel"`
+	Name        string            `json:"name"`
+	Scripts     map[string]string `json:"scripts"`
+	ScriptNames []string          `json:"-"` // the scripts in the file's order
+	Laravel     bool              `json:"laravel"`
 }
 
 type Target struct {
@@ -139,6 +141,66 @@ func ReadJSON(path string) map[string]any {
 		return map[string]any{}
 	}
 	return found
+}
+
+// KeyOrder is the order of the keys of one object at the top of a JSON file; nil when it can't be read.
+func KeyOrder(path, name string) []string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return nil
+	}
+	var skip json.RawMessage
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return nil
+		}
+		if key, _ := token.(string); key != name {
+			if decoder.Decode(&skip) != nil {
+				return nil
+			}
+			continue
+		}
+		if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+			return nil
+		}
+		keys := []string{}
+		for decoder.More() {
+			token, err := decoder.Token()
+			if err != nil {
+				return keys
+			}
+			key, _ := token.(string)
+			keys = append(keys, key)
+			if decoder.Decode(&skip) != nil {
+				return keys
+			}
+		}
+		return keys
+	}
+	return nil
+}
+
+// inOrder are a map's keys in the given order, then any others sorted.
+func inOrder[V any](order []string, items map[string]V) []string {
+	names, seen := []string{}, map[string]bool{}
+	for _, name := range order {
+		if _, ok := items[name]; ok && !seen[name] {
+			names, seen[name] = append(names, name), true
+		}
+	}
+	var rest []string
+	for name := range items {
+		if !seen[name] {
+			rest = append(rest, name)
+		}
+	}
+	slices.Sort(rest)
+	return append(names, rest...)
 }
 
 // ReadText is the start of a text file (400 KB at most), "" when it can't be read.
@@ -495,7 +557,8 @@ func Scan(root string, maxDepth, maxEntries int) Facts {
 				workspaces = false
 			}
 			facts.Node = append(facts.Node, Node{Dir: here, Name: firstOf(str(pkg["name"]), filepath.Base(folder)),
-				Manager: packageManager(folder, root, pkg), Scripts: scripts, Kinds: kinds, Workspaces: workspaces})
+				Manager: packageManager(folder, root, pkg), Scripts: scripts, Kinds: kinds, Workspaces: workspaces,
+				ScriptNames: inOrder(KeyOrder(filepath.Join(folder, "package.json"), "scripts"), scripts)})
 			if dependencies["expo"] || dependencies["react-native"] {
 				expo, framework := map[string]any{}, "react-native"
 				if dependencies["expo"] {
@@ -564,7 +627,7 @@ func Scan(root string, maxDepth, maxEntries int) Facts {
 				}
 			}
 			facts.Composer = append(facts.Composer, Composer{Dir: here, Name: firstOf(str(composer["name"]), filepath.Base(folder)),
-				Scripts: scripts, Laravel: names["artisan"]})
+				Scripts: scripts, Laravel: names["artisan"], ScriptNames: inOrder(KeyOrder(filepath.Join(folder, "composer.json"), "scripts"), scripts)})
 		}
 
 		for _, makefile := range []string{"Makefile", "makefile", "GNUmakefile"} {
