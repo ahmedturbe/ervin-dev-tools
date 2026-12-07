@@ -42,18 +42,18 @@ def repo_info(folder: str, rel: str) -> dict:
     git = plat.which("git")
     if not git:
         return {"dir": folder, "rel": rel, "error": "git is not installed"}
-    status = plat.run([git, "-C", folder, "status", "--porcelain=v2", "--branch"], timeout=15)
+    status = plat.run([git, "--no-optional-locks", "-C", folder, "status", "--porcelain=v2", "--branch"], timeout=15)
     if not status.ok:
         return {"dir": folder, "rel": rel, "error": status.text[:300]}
     info = {"dir": folder, "rel": rel, **parse_status(status.out)}
-    last = plat.run([git, "-C", folder, "log", "-1", "--format=%h%x1f%s%x1f%an%x1f%ct"], timeout=8)
+    last = plat.run([git, "--no-optional-locks", "-C", folder, "log", "-1", "--format=%h%x1f%s%x1f%an%x1f%ct"], timeout=8)
     if last.ok and last.out.strip():
         parts = last.out.strip().split("\x1f")
         if len(parts) == 4:
             info["last"] = {"hash": parts[0], "subject": parts[1], "author": parts[2], "when": int(parts[3])}
-    remote = plat.run([git, "-C", folder, "remote", "get-url", "origin"], timeout=5)
+    remote = plat.run([git, "--no-optional-locks", "-C", folder, "remote", "get-url", "origin"], timeout=5)
     info["remote"] = safe_remote(remote.out) if remote.ok else ""
-    stashes = plat.run([git, "-C", folder, "stash", "list"], timeout=5)
+    stashes = plat.run([git, "--no-optional-locks", "-C", folder, "stash", "list"], timeout=5)
     info["stashes"] = len(stashes.out.splitlines()) if stashes.ok else 0
     return info
 
@@ -99,7 +99,7 @@ def changes(request):
     project = request.project()
     repo = _repo(project, str(request.need("dir")))
     git = plat.which("git")
-    status = plat.run([git, "-C", repo["dir"], "status", "--short", "--branch"], timeout=10)
-    stat = plat.run([git, "-C", repo["dir"], "diff", "--stat", "HEAD"], timeout=15)
-    log = plat.run([git, "-C", repo["dir"], "log", "--oneline", "--decorate", "-15"], timeout=10)
+    status = plat.run([git, "--no-optional-locks", "-C", repo["dir"], "status", "--short", "--branch"], timeout=10)
+    stat = plat.run([git, "--no-optional-locks", "-C", repo["dir"], "diff", "--stat", "HEAD"], timeout=15)
+    log = plat.run([git, "--no-optional-locks", "-C", repo["dir"], "log", "--oneline", "--decorate", "-15"], timeout=10)
     return {"status": status.out, "diffstat": stat.out, "log": log.out}

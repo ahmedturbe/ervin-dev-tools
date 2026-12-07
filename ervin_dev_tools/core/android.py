@@ -857,8 +857,8 @@ def get_cmdline_tools(sdk_dir: str | None = None) -> str:
 def git_clean(folder: str, name: str) -> bool:
     if not plat.which("git"):
         return False
-    tracked = plat.run(["git", "ls-files", "--error-unmatch", name], cwd=folder, timeout=8)
-    return tracked.ok and plat.run(["git", "diff", "--quiet", "--", name], cwd=folder, timeout=8).ok
+    tracked = plat.run(["git", "--no-optional-locks", "ls-files", "--error-unmatch", name], cwd=folder, timeout=8)
+    return tracked.ok and plat.run(["git", "--no-optional-locks", "diff", "--quiet", "--", name], cwd=folder, timeout=8).ok
 
 
 def prebuild_argv(runner: list[str]) -> list[str]:
