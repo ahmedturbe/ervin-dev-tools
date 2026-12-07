@@ -189,3 +189,13 @@ table.grid.compact th, table.grid.compact td { padding: 4px 8px; }
   .split { grid-template-columns: 1fr; }
   .indicators .label { display: none; }
 }
+
+/* Docker page */
+.dk-num { width: 64px; margin-left: 4px; }
+.dk-engine { display: flex; gap: 28px; flex-wrap: wrap; align-items: flex-start; }
+.dk-engine .kv { min-width: 230px; }
+.dk-disk { width: auto; flex: 1; max-width: 600px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.dk-tabbar { align-items: flex-end; gap: 12px; margin: 14px 0 10px; border-bottom: 1px solid var(--line); }
+.dk-tabbar > label, .dk-tabbar > input { margin-bottom: 5px; flex: none; }
+.dk-toolbar { margin-bottom: 2px; }
+.dk-json { max-height: 65vh; margin: 0; font-size: 12px; }

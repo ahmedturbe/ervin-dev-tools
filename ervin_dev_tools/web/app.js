@@ -59,6 +59,8 @@ const DP = (() => {
     logs: '<path d="M5 6h14M5 10h14M5 14h9M5 18h6"/>',
     trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
     chevron: '<path d="m6 9 6 6 6-6"/>',
+    docker: '<rect x="3" y="10" width="4" height="4"/><rect x="8" y="10" width="4" height="4"/><rect x="13" y="10" width="4" height="4"/><rect x="8" y="5" width="4" height="4"/><path d="M2 15c1 4 5 5 9 5 6 0 9-3 10-7-1-1-2-1-3 0"/>',
+    wizard: '<path d="m4 20 11-11M14 4l1 2 2 1-2 1-1 2-1-2-2-1 2-1zM19 10l.6 1.4L21 12l-1.4.6L19 14l-.6-1.4L17 12l1.4-.6z"/>',
     logo: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4M7 9l2.5 2L7 13M12 13h4"/>',
     camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
     screen: '<rect x="2" y="4" width="14" height="10" rx="1.5"/><rect x="17" y="7" width="5" height="11" rx="1"/><path d="M6 18h6"/>',
@@ -262,8 +264,10 @@ const DP = (() => {
 
   // Pages -----------------------------------------------------------------------------------------------------
 
-  const ORDER = ['overview', 'containers', 'database', 'mobile', 'tasks', 'git', 'ports'];
-  const TITLES = { overview: 'Overview', containers: 'Containers', database: 'Database', mobile: 'Phone & emulator', tasks: 'Scripts', git: 'Git', ports: 'Ports', setup: 'Setup' };
+  const ORDER = ['overview', 'wizard', 'containers', 'database', 'mobile', 'tasks', 'git', 'ports'];
+  const TITLES = { overview: 'Overview', wizard: 'Project setup', containers: 'Containers', database: 'Database', mobile: 'Phone & emulator', tasks: 'Scripts', git: 'Git', ports: 'Ports', docker: 'Docker', setup: 'Setup' };
+  // Pages for the whole computer, not one project: always in the menu under "Panel".
+  const GLOBAL = ['docker', 'setup'];
 
   function page(def) { state.pages[def.key] = def; }
 
@@ -283,7 +287,7 @@ const DP = (() => {
       keys.some((k) => k.startsWith('plugin:')) ? h('div', { class: 'group' }, 'This project') : null,
       keys.filter((k) => k.startsWith('plugin:')).map(link),
       h('div', { class: 'group' }, 'Panel'),
-      link('setup'));
+      GLOBAL.map(link));
   }
 
   function go(key, { keepHash } = {}) {
@@ -339,7 +343,7 @@ const DP = (() => {
     state.project = await api.get('/api/project', { project: id, rescan: rescan ? 1 : undefined });
     drawTop();
     logs.reset();
-    const wanted = pageKey && (state.project.pages.includes(pageKey) || pageKey === 'setup') ? pageKey : 'overview';
+    const wanted = pageKey && (state.project.pages.includes(pageKey) || GLOBAL.includes(pageKey)) ? pageKey : 'overview';
     go(wanted);
   }
 
@@ -542,5 +546,5 @@ const DP = (() => {
   }
 
   return { h, append, clear, icon, lamp, button, busy, api, run, toast, modal, confirm, ask, table, card, fmt, page, go,
-    refreshNow, openProject, loadWorkspaces, addFolder, logs, start, state, TITLES, ORDER };
+    refreshNow, openProject, loadWorkspaces, addFolder, logs, start, state, TITLES, ORDER, GLOBAL };
 })();

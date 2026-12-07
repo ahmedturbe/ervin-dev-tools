@@ -139,6 +139,9 @@ class Jobs:
                            "-p", f"MemoryMax={memory_cap[1]}", "--"] + command
             log_path = os.path.join(self.folder, re.sub(r"[^A-Za-z0-9_.-]+", "-", key)[:80] + ".log")
             full_env = {**os.environ, **(env or {})}
+            if plat.WINDOWS:
+                # Python writes to a file in the old code page (cp1252), and its first ž, đ or ─ would end the job.
+                full_env.setdefault("PYTHONIOENCODING", "utf-8")
             with open(log_path, "w", encoding="utf-8") as log:
                 shown = subprocess.list2cmdline(argv) if plat.WINDOWS else " ".join(argv)
                 log.write(f"$ {shown}\n" + (f"  (in {cwd})\n" if cwd else "") + "\n")

@@ -57,7 +57,7 @@ def route(method: str, pattern: str):
     return register
 
 
-MODULES = ("system", "files", "jobs", "overview", "containers", "database", "mobile", "tasks", "git", "ports")
+MODULES = ("system", "files", "jobs", "overview", "wizard", "containers", "docker", "database", "mobile", "tasks", "git", "ports")
 
 
 def load_all() -> None:

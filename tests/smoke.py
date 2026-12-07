@@ -119,8 +119,24 @@ def main() -> int:
         for path in ("/api/system", "/api/settings", "/api/tools", "/api/fs/list", f"/api/project?{query}",
                      f"/api/overview?{query}", f"/api/containers?{query}", f"/api/db/sources?{query}", f"/api/tasks?{query}",
                      f"/api/git?{query}", f"/api/ports?{query}", f"/api/mobile?{query}", f"/api/mobile/tools?{query}",
-                     f"/api/jobs?{query}"):
+                     f"/api/jobs?{query}", f"/api/docker/engine?{query}", f"/api/docker/containers?{query}",
+                     f"/api/docker/images?{query}", f"/api/docker/volumes?{query}", f"/api/docker/networks?{query}",
+                     f"/api/docker/backups?{query}"):
             check("GET", path)
+
+        # Project setup: the page's suggestion previews cleanly, and a preview writes nothing.
+        wizard = check("GET", f"/api/wizard?{query}")
+        if isinstance(wizard, dict) and wizard.get("suggestion"):
+            def files():
+                return sorted(os.path.relpath(os.path.join(d, f), project_path) for d, _, names in os.walk(project_path) for f in names)
+            before = files()
+            preview = check("POST", "/api/wizard/preview", {"project": project, "spec": wizard["suggestion"]})
+            if not isinstance(preview, dict) or not preview.get("files"):
+                failures.append(f"the setup preview listed no files: {preview}")
+            if files() != before:
+                failures.append("the setup preview wrote files")
+        else:
+            failures.append("the setup page gave no suggestion")
 
         sources = check("GET", f"/api/db/sources?{query}")
         sqlite_source = next((s for s in (sources or {}).get("sources", []) if s.get("engine") == "sqlite"), None) \

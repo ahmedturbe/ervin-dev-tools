@@ -409,7 +409,7 @@ class BuildsPerSystem(unittest.TestCase):
             self.assertIn("-Dorg.gradle.daemon.idletimeout=600000", argv)
         with mock.patch.multiple(plat, WINDOWS=False, MAC=True, LINUX=False), mock.patch.object(plat, "cpu_count", return_value=8):
             argv = android.gradle_argv("/app/android", "android", "arm64-v8a", light=False)
-            self.assertEqual(argv[0], "/app/android/gradlew")
+            self.assertEqual(argv[0], os.path.join("/app/android", "gradlew"))
             self.assertIn("--max-workers=8", argv)
             self.assertFalse(any(a.startswith("-PreactNative") for a in argv))
         self.assertEqual(android.prebuild_argv(["/bin/bunx"]), ["/bin/bunx", "expo", "prebuild", "--platform", "android", "--no-install"])
@@ -417,7 +417,7 @@ class BuildsPerSystem(unittest.TestCase):
     def test_java_on_a_mac(self):
         brew = "/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home"
         with mock.patch.multiple(plat, WINDOWS=False, MAC=True, LINUX=False), mock.patch.dict(os.environ, {"JAVA_HOME": ""}), \
-                mock.patch.object(plat, "studio_jdk", return_value=None), \
+                mock.patch.object(plat, "studio_jdk", return_value=None), mock.patch.object(android, "EXE", ""), \
                 mock.patch.object(os.path, "isfile", side_effect=lambda path: path == os.path.join(brew, "bin", "java")), \
                 mock.patch.object(os.path, "exists", return_value=False):
             self.assertEqual(android.java_home(), brew)

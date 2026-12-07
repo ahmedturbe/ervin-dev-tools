@@ -356,6 +356,7 @@ class CrossPlatformTest(unittest.TestCase):
         finally:
             plat.MAC, plat.run, plat.shutil.which, plat.os.path.realpath = saved
 
+    @unittest.skipIf(plat.WINDOWS, "nvm for Windows keeps no alias files (and * is no file name there)")
     def test_nvm_default_follows_lts_aliases(self):
         home = tempfile.mkdtemp(dir=TMP)
         for version in ("v18.20.4", "v20.18.0", "v22.11.0", "v2.0.0"):

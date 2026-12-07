@@ -59,6 +59,11 @@ class Project:
         """The panel pages this project has, in menu order."""
         facts = self.facts
         pages = ["overview"]
+        # Project setup: compose stacks, apps and a phone for this folder, made from a short form. First in the
+        # menu while the folder has nothing to run yet.
+        empty = not (facts["compose"] or facts["node"] or facts["composer"] or facts["python"] or facts["mobile"])
+        if empty:
+            pages.append("wizard")
         if facts["compose"] or self.section("containers"):
             pages.append("containers")
         if facts["compose"] or facts["env_dbs"] or facts["sqlite"] or self.overrides.get("databases"):
@@ -69,6 +74,8 @@ class Project:
             pages.append("tasks")
         if facts["git"]:
             pages.append("git")
+        if not empty:
+            pages.append("wizard")
         pages.append("ports")
         for plugin in (self.overrides.get("plugins") or {}):
             pages.append(f"plugin:{plugin}")

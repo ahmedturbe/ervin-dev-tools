@@ -18,6 +18,14 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python: ["3.9", "3.13"]
+        exclude:
+          # setup-python has no 3.9 for the newest Ubuntu (3.9 is past its end of life), but Apple still ships it
+          # with macOS: it is tested on the Ubuntu before.
+          - os: ubuntu-latest
+            python: "3.9"
+        include:
+          - os: ubuntu-24.04
+            python: "3.9"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

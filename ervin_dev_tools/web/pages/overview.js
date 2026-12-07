@@ -20,7 +20,12 @@
     add('Databases in .env', f.env_dbs.map((d) => h('div', { class: 'small' }, h('span', { class: 'tag' }, d.engine), ' ', h('span', { class: 'mono' }, d.rel), d.host ? h('span', { class: 'faint' }, ` → ${d.host}${d.port ? ':' + d.port : ''}`) : null)));
     add('SQLite files', f.sqlite.map((s) => h('div', { class: 'mono small' }, `${s.rel} (${fmt.bytes(s.size)})`)));
     add('Git repos', f.git.map((g) => h('div', { class: 'mono small' }, g.rel === '.' ? 'this folder' : g.rel)));
-    if (!rows.length) return h('div', { class: 'empty' }, 'Nothing the panel knows was found in this folder (yet). Add a compose file, a package.json, an app… and press the scan button at the top.');
+    if (!rows.length) {
+      return h('div', { class: 'empty stack', style: { alignItems: 'center' } },
+        h('div', null, 'Nothing to run in this folder yet.'),
+        button('Set up this project', () => DP.go('wizard'), { icon: 'wizard', kind: 'primary' }),
+        h('div', { class: 'small faint' }, 'Pick the apps and where they go (e.g. a Laravel API, a React Native app), a database and the phone: the setup makes the containers.'));
+    }
     return h('div', { class: 'kv' }, rows);
   }
 
