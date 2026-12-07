@@ -119,3 +119,11 @@ func windowsMemory() *Mem {
 	return &Mem{Total: mb(status.Total), Available: mb(status.Available),
 		SwapUsed: max(0, committed/1048576), SwapTotal: max(0, swapTotal/1048576)}
 }
+
+// LowerPriority starts a job below normal priority (GroupAttrs first).
+func LowerPriority(cmd *exec.Cmd) {
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.CreationFlags |= 0x00004000 // BELOW_NORMAL_PRIORITY_CLASS
+}

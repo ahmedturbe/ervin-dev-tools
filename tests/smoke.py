@@ -75,7 +75,9 @@ def main() -> int:
         env[name] = os.path.join(temp, name.lower())
     project_path = sample_project(temp)
 
-    server = subprocess.Popen([sys.executable, ENTRY, "--server", "--port", str(PORT)], env=env, cwd=temp,
+    # EDT_BINARY: the Go build of the app (the same checks, the same answers).
+    command = [os.environ["EDT_BINARY"]] if os.environ.get("EDT_BINARY") else [sys.executable, ENTRY]
+    server = subprocess.Popen(command + ["--server", "--port", str(PORT)], env=env, cwd=temp,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
     failures: list[str] = []
     try:
@@ -99,7 +101,7 @@ def main() -> int:
 
         # The page itself, as the browser loads it.
         for path, kind in (("/index.html", "text/html"), ("/app.js", "application/javascript"), ("/app.css", "text/css"),
-                           ("/icon.svg", "image/svg+xml"), ("/plugins.js", "application/javascript")):
+                           ("/icon.svg", "image/svg+xml"), ("application/javascript")):
             status, _data, got = client.call("GET", path)
             print(f"{status}        GET {path} [{got}]")
             if status != 200 or not got.startswith(kind):

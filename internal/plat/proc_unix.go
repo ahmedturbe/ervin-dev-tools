@@ -83,3 +83,6 @@ func TerminateGroup(pid int, force bool) {
 }
 
 func windowsMemory() *Mem { return nil }
+
+// LowerPriority: elsewhere `nice` is put in front of the command.
+func LowerPriority(cmd *exec.Cmd) {}

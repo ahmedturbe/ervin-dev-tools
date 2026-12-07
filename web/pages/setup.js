@@ -74,7 +74,7 @@
 
     clear(ctx.data.about, h('div', { class: 'kv small' },
       h('div', null, 'Version'), h('div', null, settings.version),
-      h('div', null, 'Python'), h('div', null, settings.python),
+      h('div', null, 'Built with'), h('div', null, settings.go),
       h('div', null, 'System'), h('div', null, settings.system),
       h('div', null, 'Address'), h('div', { class: 'mono' }, location.host),
       h('div', null, 'Settings'), h('div', { class: 'mono' }, settings.paths.config),

@@ -706,3 +706,6 @@ func Executable() string {
 	}
 	return path
 }
+
+// System is the system's name as Python's platform.system() gives it: Linux, Darwin or Windows.
+var System = map[string]string{"linux": "Linux", "darwin": "Darwin", "windows": "Windows"}[runtime.GOOS]
