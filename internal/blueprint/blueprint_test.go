@@ -54,9 +54,13 @@ func write(t *testing.T, root, path, text string) string {
 // quiet: the engine answers and no port is taken, whatever this computer has. It returns an empty project folder.
 func quiet(t *testing.T) string {
 	savedEngine, savedPort, savedWhich, savedMac, savedOut := getEngine, portInUse, which, plat.Mac, out
+	savedContainer, savedStack := containerOnPort, stackPorts
 	t.Cleanup(func() {
 		getEngine, portInUse, which, plat.Mac, out = savedEngine, savedPort, savedWhich, savedMac, savedOut
+		containerOnPort, stackPorts = savedContainer, savedStack
 	})
+	containerOnPort = func(int) *Stopped { return nil }
+	stackPorts = func(string) map[string]int { return map[string]int{} }
 	out = io.Discard
 	getEngine = func(bool) compose.Engine {
 		return compose.Engine{OK: true, Detail: "Docker 28", Argv: []string{"docker"}, ComposeArgv: []string{"docker", "compose"}}

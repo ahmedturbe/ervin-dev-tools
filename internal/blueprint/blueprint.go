@@ -711,6 +711,7 @@ type Result struct {
 	Steps    []Step   `json:"steps"`
 	Warnings []string `json:"warnings"`
 	Phone    Phone    `json:"phone"`
+	Source   *Source  `json:"source,omitempty"` // a database an existing app uses now, when its data is not copied
 }
 
 func healthCheck(test []any) *omap.Map {
@@ -741,7 +742,7 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 	fixed := func(value string) func() string { return func() string { return value } }
 
 	// The database
-	var copyFrom *Source // the database an existing app uses now, when its data is copied in
+	var copyFrom, notCopied *Source // the database an existing app uses now; the same when its data is not copied
 	db := spec.Database
 	dbService, dbEnv, dbURL := "", &omap.Map{}, ""
 	switch db.Type {
@@ -839,7 +840,8 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 			if app.Mode == "existing" {
 				own, ownFile := readAppEnv(app.Path)
 				warnings = append(warnings, ownSettings(app, own, spec, dbService, appEnv)...)
-				if source := sourceOf(own, filepath.Join(app.Path, ownFile)); spec.Database.Copy && copyFrom == nil && source != nil && ownFile == ".env" {
+				if source := sourceOf(own, filepath.Join(app.Path, ownFile)); copyFrom == nil && source != nil && ownFile == ".env" {
+					withContainer(source)
 					copyFrom = source
 				}
 			}
@@ -972,7 +974,11 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 			File{Path: filepath.Join(infraDir, ".gitignore"), Content: ".env\n"})
 		steps = append(steps, Step{Title: "Start the stack (docker compose up)", Compose: []string{"up", "-d", "--build", "--wait"}})
 		switch {
-		case !db.Copy || dbService == "":
+		case dbService == "":
+		case !db.Copy:
+			if copyFrom != nil && sameFamily(copyFrom.Kind, db.Type) {
+				notCopied = copyFrom
+			}
 		case copyFrom == nil:
 			warnings = append(warnings, "Nothing to copy the data from: no existing app's .env names a database on this computer. "+
 				"The database in the container starts empty.")
@@ -984,13 +990,17 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 				warnings = append(warnings, fmt.Sprintf("The data comes from %s into %s: most dumps load, but if this one fails, "+
 					"choose the same kind of database here.", copyFrom.Title(), databases[db.Type].Title))
 			}
-			if !portInUse(copyFrom.Port) {
+			if copyFrom.Container == "" && !portInUse(copyFrom.Port) {
 				warnings = append(warnings, fmt.Sprintf("Nothing answers on port %d now: start %s before Create, or leave the copy out.",
 					copyFrom.Port, copyFrom.Title()))
 			}
 			copy := copyStep(*copyFrom, db, dbService)
-			steps = append(steps, Step{Title: fmt.Sprintf("Copy the data from %s (only while the %s database has no tables)", copyFrom.Title(), dbService),
-				Copy: &copy})
+			title := fmt.Sprintf("Copy the data from %s (only while the %s database has no tables)", copyFrom.Title(), dbService)
+			if copyFrom.Container != "" {
+				title = fmt.Sprintf("Copy the data from %s: started for the copy, then stopped again (only while the %s database has no tables)",
+					copyFrom.Title(), dbService)
+			}
+			steps = append(steps, Step{Title: title, Copy: &copy})
 		}
 		for _, app := range spec.Apps {
 			if app.Type == "laravel" && app.Mode == "new" && dbService != "" {
@@ -1032,7 +1042,11 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 	links := []any{}
 	for _, app := range spec.Apps {
 		if app.Type == "laravel" || app.Type == "node" || app.Type == "nextjs" {
-			links = append(links, omap.New("label", fmt.Sprintf("%s (%s)", apps[app.Type].Title, app.Folder), "url", fmt.Sprintf("http://localhost:%d", app.Port)))
+			label := fmt.Sprintf("%s (%s)", apps[app.Type].Title, app.Folder)
+			if app.Folder == "." {
+				label = apps[app.Type].Title
+			}
+			links = append(links, omap.New("label", label, "url", fmt.Sprintf("http://localhost:%d", app.Port)))
 		}
 	}
 	if spec.Extras["mailpit"] {
@@ -1076,7 +1090,11 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 		}
 	}
 	taken := []int{}
+	keptStack := plat.Exists(composeFile) // its own ports run, not the ones above
 	for _, key := range services.Keys() {
+		if keptStack {
+			break
+		}
 		service, _ := services.Get(key)
 		ports, _ := service.(*omap.Map).Get("ports")
 		portList, _ := ports.([]any)
@@ -1100,7 +1118,7 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 	if len(steps) > 0 && !engine.OK && slices.ContainsFunc(steps, func(s Step) bool { return s.Compose != nil }) {
 		warnings = append(warnings, "No container engine answers: "+engine.Detail)
 	}
-	return Result{Spec: spec, Root: root, InfraDir: infraDir, Files: files, Steps: steps, Warnings: warnings, Phone: spec.Phone}
+	return Result{Spec: spec, Root: root, InfraDir: infraDir, Files: files, Steps: steps, Warnings: warnings, Phone: spec.Phone, Source: notCopied}
 }
 
 func stateList(states map[string]compose.State) []compose.State {

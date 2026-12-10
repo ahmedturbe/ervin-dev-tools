@@ -224,3 +224,60 @@ func TestABareReactNativeAppKeepsItsAppID(t *testing.T) {
 		t.Errorf(".edt.json:\n%s", settings)
 	}
 }
+
+func TestAStoppedContainerWithTheDataIsStartedForTheCopy(t *testing.T) {
+	root := quiet(t)
+	localServer(t, "8.0.46", 3306)
+	containerOnPort = func(port int) *Stopped {
+		if port == 3307 {
+			return &Stopped{"tefsir-mysql", "mysql:8.4"}
+		}
+		return nil
+	}
+	write(t, root, "composer.json", `{"require": {"laravel/framework": "^13.0"}}`)
+	write(t, root, ".env", "DB_CONNECTION=mysql\nDB_HOST=127.0.0.1\nDB_PORT=3307\nDB_DATABASE=tefsir\nDB_USERNAME=tefsir\n")
+	s := suggestion(t, root)
+	db := s["database"].(map[string]any)
+	if db["copy"] != true || db["port"] != float64(3308) || !strings.Contains(s["copy_from"].(string), "stopped container tefsir-mysql") {
+		t.Errorf("database %v copy_from %v", db, s["copy_from"])
+	}
+	result := mustPlan(t, s, root)
+	var copy *CopyStep
+	for _, step := range result.Steps {
+		if step.Copy != nil {
+			copy = step.Copy
+		}
+	}
+	if copy == nil || copy.Start != "tefsir-mysql" || !strings.Contains(strings.Join(copy.Dump, " "), "MYSQL_PWD mysql:8.4 mysqldump") {
+		t.Fatalf("copy %+v", copy)
+	}
+	if len(result.Warnings) > 0 {
+		t.Errorf("a stopped container is started by the copy, so nothing to warn about: %v", result.Warnings)
+	}
+
+	// Without the copy, the run ends by saying where the data is.
+	s["database"].(map[string]any)["copy"] = false
+	if hint := emptyDatabaseHint(mustPlan(t, s, root)); !strings.Contains(hint, "tick “Copy the data”") || !strings.Contains(hint, "tefsir-mysql") {
+		t.Errorf("hint %q", hint)
+	}
+}
+
+func TestASecondSetupShowsThePortsOfTheStackItMade(t *testing.T) {
+	root := quiet(t)
+	localServer(t, "8.0.46", 3306, 8000)
+	write(t, root, "composer.json", `{"require": {"laravel/framework": "^13.0"}}`)
+	write(t, root, ".env", "DB_CONNECTION=mysql\nDB_HOST=127.0.0.1\nDB_PORT=3307\nDB_DATABASE=tefsir\n")
+	write(t, root, "infra/compose.yaml", "services: {}\n")
+	stackPorts = func(string) map[string]int { return map[string]int{"laravel": 8000, "mysql": 3308} }
+	s := suggestion(t, root)
+	if app, db := s["apps"].([]any)[0].(map[string]any), s["database"].(map[string]any); app["port"] != float64(8000) || db["port"] != float64(3308) {
+		t.Errorf("app %v database %v: want the stack's own 8000 and 3308", app, db)
+	}
+	result := mustPlan(t, s, root)
+	if slices.ContainsFunc(result.Warnings, func(w string) bool { return strings.Contains(w, "Already in use") }) {
+		t.Errorf("the kept stack's ports are its own: %v", result.Warnings)
+	}
+	if settings := filesOf(result)[".edt.json"].Content; !strings.Contains(settings, `"label": "Laravel API"`) {
+		t.Errorf(".edt.json:\n%s", settings)
+	}
+}

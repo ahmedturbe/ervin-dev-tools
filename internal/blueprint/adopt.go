@@ -7,6 +7,7 @@ package blueprint
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -245,6 +246,9 @@ type Source struct {
 	User     string `json:"user"`
 	Version  string `json:"version,omitempty"` // the server's own, when it answers
 	EnvFile  string `json:"env_file"`          // its password is read from here when the copy runs, never kept
+	// A stopped container that publishes the port: the copy starts it, and stops it again afterwards.
+	Container string `json:"container,omitempty"`
+	Image     string `json:"image,omitempty"`
 }
 
 // serverNumber is the version number in a server's greeting: "8.0.46-0ubuntu…" is 8.0.46, and the "5.5.5-" older
@@ -258,7 +262,92 @@ func (s Source) Title() string {
 	if s.Version != "" {
 		title += " " + serverNumber(s.Version)
 	}
+	if s.Container != "" {
+		return fmt.Sprintf("%s in the stopped container %s (port %d), database %s", title, s.Container, s.Port, s.Database)
+	}
 	return fmt.Sprintf("%s on this computer (port %d), database %s", title, s.Port, s.Database)
+}
+
+// Hooks for tests: the containers of the engine, whatever this computer has.
+var (
+	containerOnPort = stoppedContainerOnPort
+	stackPorts      = publishedPorts
+)
+
+// Stopped is a container that is not running and publishes a port of this computer.
+type Stopped struct{ Name, Image string }
+
+// stoppedContainerOnPort is the stopped container that would take a port on this computer when started (a
+// database kept in a container of its own, say). A stopped container publishes nothing, so its settings are read.
+func stoppedContainerOnPort(port int) *Stopped {
+	engine := getEngine(false)
+	if !engine.OK {
+		return nil
+	}
+	ids, err := exec.Command(engine.Argv[0], append(engine.Argv[1:], "ps", "-a", "-q", "--filter", "status=exited", "--filter", "status=created")...).Output()
+	if err != nil || len(strings.Fields(string(ids))) == 0 {
+		return nil
+	}
+	args := append(append(engine.Argv[1:], "inspect", "--format", "{{.Name}}\t{{.Config.Image}}\t{{json .HostConfig.PortBindings}}"), strings.Fields(string(ids))...)
+	lines, err := exec.Command(engine.Argv[0], args...).Output()
+	if err != nil {
+		return nil
+	}
+	for _, line := range strings.Split(string(lines), "\n") {
+		parts := strings.SplitN(line, "\t", 3)
+		if len(parts) < 3 {
+			continue
+		}
+		var bindings map[string][]struct{ HostIp, HostPort string }
+		_ = json.Unmarshal([]byte(parts[2]), &bindings)
+		for _, list := range bindings {
+			for _, binding := range list {
+				if binding.HostPort == strconv.Itoa(port) {
+					return &Stopped{strings.TrimPrefix(parts[0], "/"), parts[1]}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// withContainer: a source that doesn't answer may be a stopped container; its image then says the kind and version.
+func withContainer(source *Source) {
+	if source == nil || source.Container != "" || portInUse(source.Port) {
+		return
+	}
+	found := containerOnPort(source.Port)
+	if found == nil {
+		return
+	}
+	source.Container, source.Image = found.Name, found.Image
+	repo, tag, _ := strings.Cut(found.Image[strings.LastIndex(found.Image, "/")+1:], ":")
+	switch repo {
+	case "mysql", "mariadb":
+		source.Kind = repo
+	case "postgres", "postgis":
+		source.Kind = "postgres"
+	default:
+		return
+	}
+	if _, _, ok := parseVersion(tag); ok {
+		source.Version = tag
+	}
+}
+
+// publishedPorts are the ports a stack's Compose file publishes, by service.
+func publishedPorts(dir string) map[string]int {
+	found := map[string]int{}
+	if !getEngine(false).OK {
+		return found
+	}
+	data, _ := compose.Config(dir)
+	for _, service := range compose.Services(data) {
+		if len(service.Ports) > 0 {
+			found[service.Name] = service.Ports[0].Published
+		}
+	}
+	return found
 }
 
 var localHosts = []string{"127.0.0.1", "localhost", "::1", ""}
@@ -365,15 +454,19 @@ func sqliteInContainer(appPath, file string) (string, bool) {
 // own image, read by the client in the stack's container. It runs only while the stack's database has no tables.
 type CopyStep struct {
 	Source   Source   `json:"source"`
-	Dump     []string `json:"dump"`     // after the engine's own command (docker / podman)
-	Password string   `json:"password"` // the variable the dump reads the password from
-	Load     []string `json:"load"`     // docker compose …
-	Tables   []string `json:"tables"`   // docker compose …: prints how many tables the stack's database has
-	Target   string   `json:"target"`   // the stack's database service
+	Dump     []string `json:"dump"`            // after the engine's own command (docker / podman)
+	Password string   `json:"password"`        // the variable the dump reads the password from
+	Load     []string `json:"load"`            // docker compose …
+	Tables   []string `json:"tables"`          // docker compose …: prints how many tables the stack's database has
+	Target   string   `json:"target"`          // the stack's database service
+	Start    string   `json:"start,omitempty"` // a stopped container that holds the source: started, then stopped
 }
 
 // dumpImage is an image whose dump tool fits the source server.
 func dumpImage(source Source, target Database) string {
+	if source.Image != "" { // the source's own image is here already and fits it best
+		return source.Image
+	}
 	switch source.Kind {
 	case "mariadb":
 		if target.Type == "mariadb" {
@@ -400,7 +493,7 @@ func copyStep(source Source, target Database, service string) CopyStep {
 	}
 	port := strconv.Itoa(source.Port)
 	run := append(append([]string{"run", "--rm"}, network...), "-e")
-	step := CopyStep{Source: source, Target: service}
+	step := CopyStep{Source: source, Target: service, Start: source.Container}
 	switch source.Kind {
 	case "postgres":
 		step.Password = "PGPASSWORD"
@@ -450,6 +543,19 @@ func runCopy(step CopyStep, infraDir string) int {
 		say("✗ No container engine answers: " + engine.Detail)
 		return 1
 	}
+	if step.Start != "" && !portInUse(step.Source.Port) {
+		if code := startSource(engine.Argv, step); code != 0 {
+			return code
+		}
+		defer func() {
+			say("$ " + strings.Join(append(slices.Clone(engine.Argv), "stop", step.Start), " "))
+			if code, err := call(append(slices.Clone(engine.Argv), "stop", step.Start), ""); err != nil || code != 0 {
+				say(fmt.Sprintf("  could not stop %s again: stop it on the Docker page", step.Start))
+			} else {
+				say("  " + step.Start + " is stopped again, as it was")
+			}
+		}()
+	}
 	dumpArgv := append(slices.Clone(engine.Argv), step.Dump...)
 	loadArgv := compose.Argv(step.Load...)
 	say("$ " + strings.Join(dumpArgv, " ") + " | " + strings.Join(loadArgv, " "))
@@ -492,6 +598,29 @@ func runCopy(step CopyStep, infraDir string) int {
 	return 0
 }
 
+// startSource starts the stopped container that holds the data and waits until its database answers: a MySQL
+// server greets, a Postgres one takes connections. Docker opens the port before the server inside is ready.
+func startSource(engine []string, step CopyStep) int {
+	argv := append(slices.Clone(engine), "start", step.Start)
+	say("$ " + strings.Join(argv, " "))
+	if code, err := call(argv, ""); err != nil || code != 0 {
+		say(fmt.Sprintf("✗ %s did not start (%v, exit code %d).", step.Start, err, code))
+		return max(1, code)
+	}
+	for deadline := time.Now().Add(90 * time.Second); time.Now().Before(deadline); time.Sleep(time.Second) {
+		if step.Source.Kind == "postgres" && portInUse(step.Source.Port) {
+			time.Sleep(3 * time.Second)
+			return 0
+		}
+		if step.Source.Kind != "postgres" && serverVersion(step.Source.Port) != "" {
+			return 0
+		}
+	}
+	say(fmt.Sprintf("✗ %s started, but its database did not answer on port %d within 90 seconds: see its log on the Docker page.",
+		step.Start, step.Source.Port))
+	return 1
+}
+
 func orErr(errs ...error) error {
 	for _, err := range errs {
 		if err != nil {
@@ -524,7 +653,8 @@ type adoption struct {
 	appID                            string
 	notes                            []string // what was read, and from where: the page shows it above the form
 	used                             map[int]bool
-	fresh                            bool // no stack yet, so busy ports are moved
+	fresh                            bool           // no stack yet, so busy ports are moved
+	stack                            map[string]int // the ports of the stack made before, by service
 }
 
 func (a *adoption) note(format string, args ...any) {
@@ -544,13 +674,25 @@ func (a *adoption) freePort(wanted int) int {
 
 // adopt reads what the apps found in a folder need, and changes their part of the form to fit.
 func adopt(root string, found []*omap.Map) adoption {
-	a := adoption{notes: []string{}, used: map[int]bool{}, fresh: true}
+	a := adoption{notes: []string{}, used: map[int]bool{}, fresh: true, stack: map[string]int{}}
 	for _, name := range detect.ComposeNames {
 		if plat.Exists(filepath.Join(root, "infra", name)) {
 			a.fresh = false
 		}
 	}
 	get := func(app *omap.Map, key string) any { value, _ := app.Get(key); return value }
+	if !a.fresh { // set up before: the form shows the ports the stack has
+		a.stack = stackPorts(filepath.Join(root, "infra"))
+		for _, app := range found {
+			service := Slug(get(app, "type").(string))
+			if folder := get(app, "folder").(string); folder != "." {
+				service = Slug(filepath.Base(folder))
+			}
+			if port, ok := a.stack[service]; ok && get(app, "type") != "expo" {
+				app.Set("port", port)
+			}
+		}
+	}
 	for _, app := range found {
 		a.used[get(app, "port").(int)] = true
 	}
@@ -618,15 +760,24 @@ func (a *adoption) laravel(app *omap.Map, path, folder string) {
 				envPath(file), databases[kind].Title, orText(env["DB_HOST"], "no host"))
 			break
 		}
+		withContainer(source)
 		kind, version := databaseFor(*source)
 		wanted := databases[kind].Port
 		a.used[source.Port] = true // the app's own server keeps its port, running or not
 		port := a.freePort(wanted)
+		if made, ok := a.stack[kind]; ok { // the service is named after the database
+			port, wanted = made, made
+		}
 		a.database = omap.New("type", kind, "version", version, "port", port)
 		switch {
 		case file != ".env":
 			a.note("The database settings come from %s (there is no .env), so there is nothing to copy: %s %s starts empty.",
 				envPath(file), databases[kind].Title, version)
+		case source.Container != "":
+			a.source = source
+			a.database.Set("copy", true)
+			a.note("%s uses %s: the stack gets %s %s, and Create starts that container, copies the data and stops it again.",
+				envPath(file), source.Title(), databases[kind].Title, version)
 		case !portInUse(source.Port):
 			a.source = source
 			a.database.Set("copy", false)
@@ -698,8 +849,12 @@ func emptyDatabaseHint(result Result) string {
 	}
 	for _, app := range result.Spec.Apps {
 		if app.Type == "laravel" && app.Mode == "existing" {
-			return fmt.Sprintf("The database in the container is empty. Make its tables when you are ready:\n"+
-				"  docker compose exec %s php artisan migrate   (in %s)", app.Service, rel(result.InfraDir, result.Root))
+			hint := "The database in the container is empty, so the app's pages that read it fail for now."
+			if result.Source != nil {
+				hint += fmt.Sprintf("\nTo bring the data along: tick “Copy the data” in Project setup and press Create again (from %s).", result.Source.Title())
+			}
+			return hint + fmt.Sprintf("\nOr make empty tables when you are ready:\n  docker compose exec %s php artisan migrate   (in %s)",
+				app.Service, rel(result.InfraDir, result.Root))
 		}
 	}
 	return ""
