@@ -315,7 +315,7 @@ func explainError(stderr string, s *Source, program string) string {
 		return fmt.Sprintf("The query ran longer than %d s and was stopped.", statementTimeout)
 	}
 	if strings.Contains(lower, "read-only transaction") || strings.Contains(lower, "read only transaction") {
-		return "Read only: the panel never changes data.\n" + text
+		return "Read only: the app never changes data.\n" + text
 	}
 	text = psqlPrefix.ReplaceAllString(text, "")
 	if text == "" {

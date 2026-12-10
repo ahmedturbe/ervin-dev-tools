@@ -619,7 +619,7 @@ func podmanMachines() []api.M {
 }
 
 // Control says how the engine starts and stops on this computer: kind is colima, podman-machine, systemd (a
-// terminal with sudo), systemd-user (rootless Docker, no password), wsl (a terminal) or "" (nothing the panel can
+// terminal with sudo), systemd-user (rootless Docker, no password), wsl (a terminal) or "" (nothing the app can
 // do).
 func Control(engine compose.Engine) api.M {
 	if plat.Mac && which("colima") != "" {
@@ -647,7 +647,7 @@ func Control(engine compose.Engine) api.M {
 }
 
 // Plan is a command that starts or stops the engine. Terminal: it asks for a password, so it runs in a terminal
-// window where the user types it; the panel never runs sudo itself.
+// window where the user types it; the app never runs sudo itself.
 type Plan struct {
 	Argv     []string
 	Title    string
@@ -704,7 +704,7 @@ func EnginePlan(action, kind string, cpu, memory, disk any) (Plan, error) {
 	case action == "start" && kind == "wsl":
 		return Plan{[]string{"wsl", "-e", "sudo", "service", "docker", "start"}, "Start Docker in WSL", true}, nil
 	}
-	return Plan{}, fail("The panel can't do that with this engine. %s", installHint())
+	return Plan{}, fail("The app can't do that with this engine. %s", installHint())
 }
 
 func diskSummary() []Disk {

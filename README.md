@@ -130,13 +130,13 @@ The app itself needs nothing else. Each part drives the standard tool for its jo
 | **Git** | Every repo: branch, ahead/behind, changed files, last commit. Only safe actions: fetch and a fast-forward pull. |
 | **Ports** | Everything listening on the computer and whose it is (a container, Metro, a dev server…), for "port already in use". |
 | **Docker** | The whole engine, not one project: start and stop it (Colima, a Podman machine, Docker in WSL, Docker Engine), disk use, every container grouped by its Compose project, images, volumes and networks. Start, stop, restart, log, shell, inspect with passwords hidden, pull an image. Removes only what nothing uses, a volume only after you type its name. Volume backups to `.tar.gz` and restore into a new volume. |
-| **Setup** | Light mode, the window, the tools this computer has and how to get the missing ones. |
+| **Setup** | The memory saver, the window, the tools this computer has and how to get the missing ones. |
 
 The **log** at the bottom shows the output of everything started from the window. Servers, Metro and emulators
 keep running when the window closes and are found again when it opens. Followers such as a container's log or
 logcat stop with it.
 
-**Light mode** is on by default. Dev servers, Metro, Gradle and emulators run at a lower priority and, on Linux,
+**Memory saver** (light mode) is on by default. Dev servers, Metro, Gradle and emulators run at a lower priority and, on Linux,
 with a memory cap. Metro gets 4 workers and Gradle 4 GB. A laptop with little memory then slows down instead of
 freezing.
 
@@ -202,11 +202,11 @@ runs it all.
   - take a screenshot, follow logcat, install an APK;
   - build and install a debug build with Gradle (Expo prebuild when needed);
   - connect over Wi-Fi.
-- **Connect phone** turns on the tunnels, starts Metro in light mode and opens the app once Metro answers, all in one
+- **Connect phone** turns on the tunnels, starts Metro with the memory saver and opens the app once Metro answers, all in one
   click. **Disconnect phone** closes the app, removes the tunnels and stops Metro. A project's own phone scripts
   (`.edt.json` → `mobile.connect`) replace these when it has them.
 - **Emulators:**
-  - **Start and stop** in light mode. The tool warns before starting when memory is short, and explains the emulator's own memory warnings.
+  - **Start and stop** with the memory saver. The tool warns before starting when memory is short, and explains the emulator's own memory warnings.
   - **New emulator** writes the AVD files itself, so no avdmanager is needed. It recommends light images: Android 14/15 without Play Store, 2 GB.
   - **SDK tools.** The **SDK command-line tools** button downloads Google's official package (checksum checked). After
     that, `sdkmanager` installs system images and updates. A JDK is still needed for Gradle and sdkmanager:

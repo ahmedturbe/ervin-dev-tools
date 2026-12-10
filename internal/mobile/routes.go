@@ -25,7 +25,7 @@ import (
 // The Phone & emulator page: Android phones and emulators over adb, Metro, the debug build, the project's own phone
 // scripts (.edt.json "mobile"), iPhones and the iOS Simulator, and the tools all of that needs. Long things (Metro,
 // an emulator, scrcpy, a build, a download, logcat) run as project jobs, so they show in the log drawer; Metro,
-// emulators and screen windows keep running when the panel closes, logcat and syslog stop with it.
+// emulators and screen windows keep running when the app closes, logcat and syslog stop with it.
 
 var (
 	packageName = regexp.MustCompile(`^(system-images;android-[\w.-]+;[\w-]+;[\w-]+|emulator|platform-tools|platforms;android-[\w.-]+|build-tools;[\d.]+(-rc\d+)?)$`)
@@ -835,7 +835,7 @@ func metro(s *site, r *api.Request) (any, error) {
 	}
 	if action == "stop" {
 		if !s.jobs.Stop("mobile:metro", false) {
-			return nil, api.Fail("Metro was not started from the panel (stop it where it was started).")
+			return nil, api.Fail("Metro was not started from the app (stop it where it was started).")
 		}
 		return api.M{"message": "Stopping Metro."}, nil
 	}
@@ -910,7 +910,7 @@ func build(s *site, r *api.Request) (any, error) {
 }
 
 // connect is Connect phone / Disconnect phone. A project's own scripts (.edt.json mobile.connect / disconnect) run
-// as they are; without them the panel does it itself: tunnels, Metro in light mode, then the app once Metro
+// as they are; without them the app does it itself: tunnels, Metro in light mode, then the app once Metro
 // answers.
 func connect(s *site, r *api.Request) (any, error) {
 	action, err := r.Need("action")

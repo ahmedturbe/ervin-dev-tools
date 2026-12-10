@@ -14,7 +14,7 @@ import (
 )
 
 // Ports: what listens on this computer and who it is (a container, Metro, a dev server…), for the "port 8081 is
-// already in use" moments. Read only: the panel never kills a process it didn't start.
+// already in use" moments. Read only: the app never kills a process it didn't start.
 
 var wellKnown = map[int]string{80: "HTTP", 443: "HTTPS", 3000: "dev server", 5173: "Vite", 8081: "Metro", 8000: "API",
 	8025: "Mailpit", 8080: "HTTP / WebSocket", 5432: "Postgres", 3306: "MySQL", 6379: "Redis", 27017: "MongoDB",

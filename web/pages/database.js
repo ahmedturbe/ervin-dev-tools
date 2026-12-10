@@ -1,5 +1,5 @@
 /* Database page: every database of the project (Compose services, .env connections, SQLite files), its tables,
-   a table's rows and structure, and a SQL box. Read only: the panel never changes data. */
+   a table's rows and structure, and a SQL box. Read only: the app never changes data. */
 (() => {
   const { h, clear, button, api, toast, modal, fmt } = DP;
   const SHOW_CHARS = 140;
@@ -97,7 +97,7 @@
         h('div', { class: 'row', style: { marginBottom: '12px' } },
           h('div', { class: 'grow' },
             h('div', { class: 'row' }, h('h1', null, 'Database'), h('span', { class: 'tag green', title: 'Every query runs in a read-only session with a 15 s limit; writing statements are refused before they are sent.' }, 'read only')),
-            h('div', { class: 'muted' }, 'Databases of this folder: Compose services, connections in .env files and SQLite files. The panel never changes data.')),
+            h('div', { class: 'muted' }, 'Databases of this folder: Compose services, connections in .env files and SQLite files. The app never changes data.')),
           button('Reload', () => loadSources(ctx, true), { icon: 'refresh', small: true, title: 'Find the databases again and reload the tables' })),
         h('div', { class: 'split' }, left, s.right));
       drawRight(ctx);
@@ -131,7 +131,7 @@
       clear(s.dbSelect); clear(s.tree); s.treeNote.textContent = '';
       clear(s.sourceInfo);
       clear(s.right, h('div', { class: 'body' }, h('div', { class: 'empty' },
-        'No databases found in this folder. The panel looks for database services in Docker Compose files, connections in .env files (DB_*, DATABASE_URL, REDIS_HOST…) and SQLite files.')));
+        'No databases found in this folder. The app looks for database services in Docker Compose files, connections in .env files (DB_*, DATABASE_URL, REDIS_HOST…) and SQLite files.')));
       return;
     }
     const saved = remember(ctx);
@@ -149,7 +149,7 @@
     remember(ctx, { source: id });
     const src = s.source;
     clear(s.sourceInfo,
-      DP.lamp(src.running === true ? 'green' : src.running === false ? 'red' : '', src.running === false ? 'Stopped' : null), ' ',
+      DP.lamp(src.running === true ? 'green' : '', src.running === false ? 'Stopped' : null), ' ',
       src.where, src.user ? ` · user ${src.user}` : '',
       src.notes && src.notes.length ? h('div', { class: 'faint' }, 'Also in ', src.notes.join(', ')) : null);
     s.filterInput.placeholder = src.engine === 'redis' ? 'Key pattern, e.g. user:* (Enter)' : 'Find a table';
@@ -157,7 +157,12 @@
     clear(s.dbSelect); clear(s.tree); s.treeNote.textContent = '';
     if (!src.supported) { showError(ctx, src.hint); return; }
     if (src.running === false) {
-      showError(ctx, `The ${src.service} container is not running: start it on the Containers page.`);
+      // Needs you (amber), with the fix right here: start that one service and open it once it runs.
+      clear(s.right, h('div', { class: 'body' }, h('div', { class: 'note warn' },
+        h('b', null, `The ${src.service} container is not running.`), ' Start it to see its databases; its data is kept in its volume.',
+        h('div', { class: 'row' },
+          src.compose_dir ? button(`Start ${src.service}`, () => startContainer(ctx, src), { kind: 'primary', icon: 'play', small: true }) : null,
+          button('Containers', () => DP.go('containers'), { icon: 'containers', small: true, kind: 'ghost' })))));
       return;
     }
     s.treeNote.textContent = 'Loading…';
@@ -225,13 +230,24 @@
         + (s.tablesMore ? ' (the first 1000: narrow with a pattern)' : '');
   }
 
+  /** Starts a stopped database container, then shows it once Compose says it runs (the log shows the start). */
+  async function startContainer(ctx, src) {
+    await DP.run('/api/containers/action', { action: 'up', dir: src.compose_dir, service: src.service }, { refresh: false });
+    for (let i = 0; i < 60 && ctx.alive; i++) {
+      await new Promise((done) => setTimeout(done, 1500));
+      const data = await api.get('/api/db/sources', { project: ctx.project.id });
+      const now = data.sources.find((x) => x.id === src.id);
+      if (now && now.running) { if (ctx.alive) await loadSources(ctx); return; }
+    }
+  }
+
   // Right side -----------------------------------------------------------------------------------------------
 
   function showError(ctx, message) {
     const s = ctx.data;
     const toContainers = /Containers page/.test(message || '');
     clear(s.right, h('div', { class: 'body' },
-      h('div', { class: 'note error', style: { whiteSpace: 'pre-wrap' } }, message),
+      h('div', { class: `note ${toContainers ? 'warn' : 'error'}`, style: { whiteSpace: 'pre-wrap' } }, message),
       toContainers ? h('div', { style: { marginTop: '10px' } }, button('Open Containers', () => DP.go('containers'), { icon: 'containers' })) : null));
   }
 

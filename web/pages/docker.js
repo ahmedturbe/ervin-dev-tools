@@ -84,12 +84,12 @@
 
   function drawEngine(ctx, e) {
     const disk = e.disk || [];
-    const title = h('div', { class: 'row grow' }, lamp(e.ok ? 'green' : 'red'), h('h2', null, 'Engine'),
+    const title = h('div', { class: 'row grow' }, lamp(e.ok ? 'green' : 'amber'), h('h2', null, 'Engine'),
       e.ok ? null : h('span', { class: 'muted' }, e.name ? `${e.name}: not answering` : 'none found'),
       h('div', { class: 'grow' }), engineControls(ctx, e));
     const c = card(title,
-      !e.ok ? h('div', { class: 'note error', style: { marginBottom: '10px' } }, h('div', null, e.detail), e.hint ? h('div', { style: { marginTop: '6px' } }, e.hint) : null) : null,
-      (e.control || {}).kind === 'systemd' && !e.ok ? h('div', { class: 'note', style: { marginBottom: '10px' } }, 'Start Docker opens a terminal running ', h('code', null, e.control.command), ': type your password there. The panel never runs sudo itself.') : null,
+      !e.ok ? h('div', { class: 'note warn', style: { marginBottom: '10px' } }, h('div', null, e.detail), e.hint ? h('div', { style: { marginTop: '6px' } }, e.hint) : null) : null,
+      (e.control || {}).kind === 'systemd' && !e.ok ? h('div', { class: 'note', style: { marginBottom: '10px' } }, 'Start Docker opens a terminal running ', h('code', null, e.control.command), ': type your password there. The app never runs sudo itself.') : null,
       e.ok ? h('div', { class: 'dk-engine' },
         h('div', { class: 'kv' },
           h('div', null, 'Engine'), h('div', null, e.name),

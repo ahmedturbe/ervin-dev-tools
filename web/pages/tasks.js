@@ -27,7 +27,7 @@
   function draw(ctx) {
     const data = ctx.data.result;
     if (!data) return;
-    clear(ctx.data.note, data.light_mode ? h('div', { class: 'faint small', style: { marginBottom: '10px' } }, 'Light mode is on: scripts run at a lower priority' + (navigator.platform.startsWith('Linux') ? ' with a memory cap' : '') + ', so the laptop stays usable. Setup turns it off.') : null);
+    clear(ctx.data.note, data.light_mode ? h('div', { class: 'faint small', style: { marginBottom: '10px' } }, 'Memory saver is on: scripts run at a lower priority' + (navigator.platform.startsWith('Linux') ? ' with a memory cap' : '') + ', so the laptop stays usable. Setup turns it off.') : null);
     const filter = ctx.data.filter;
     const groups = data.groups.map((g) => ({ ...g, tasks: g.tasks.filter((t) => !filter || t.name.toLowerCase().includes(filter) || String(t.command).toLowerCase().includes(filter) || g.title.toLowerCase().includes(filter)) }))
       .filter((g) => g.tasks.length);

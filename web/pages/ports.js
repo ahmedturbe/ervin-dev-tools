@@ -22,7 +22,7 @@
       });
       clear(ctx.el,
         h('div', { class: 'row', style: { marginBottom: '12px' } },
-          h('div', { class: 'grow' }, h('h1', null, 'Ports'), h('div', { class: 'muted' }, 'Everything listening on this computer, for “port already in use”. Read only: the panel doesn\'t stop processes it didn\'t start.')),
+          h('div', { class: 'grow' }, h('h1', null, 'Ports'), h('div', { class: 'muted' }, 'Everything listening on this computer, for “port already in use”. Read only: the app doesn\'t stop processes it didn\'t start.')),
           h('input', { type: 'search', placeholder: 'Filter: 8081, node, postgres…', style: { width: '230px' }, oninput: (e) => { ctx.data.filter = e.target.value.toLowerCase(); draw(ctx); } })),
         h('div', { class: 'card' }, h('div', { class: 'body flush' }, ctx.data.table.el)));
     },

@@ -1,5 +1,5 @@
 /* Ervin Dev Tools page shell: project picker, menu, pages, the log drawer and the small helpers every page uses.
-   Pages register themselves with DP.page({...}) in pages/*.js; start.js opens the panel once all are loaded. */
+   Pages register themselves with DP.page({...}) in pages/*.js; start.js opens the app once all are loaded. */
 'use strict';
 
 const DP = (() => {
@@ -52,6 +52,7 @@ const DP = (() => {
     plus: '<path d="M12 5v14M5 12h14"/>',
     refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
     play: '<path d="m7 4 13 8-13 8z"/>',
+    check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
     stop: '<rect x="6" y="6" width="12" height="12" rx="1.5"/>',
     restart: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
     external: '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
@@ -108,7 +109,7 @@ const DP = (() => {
     }
     let response;
     try { response = await fetch(url, init); }
-    catch (_) { throw new Error('The panel server is not answering. Open it again from its launcher.'); }
+    catch (_) { throw new Error('The app server is not answering. Open it again from its launcher.'); }
     const body = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(body.error || `${response.status} ${response.statusText}`);
     return body;
@@ -266,7 +267,7 @@ const DP = (() => {
 
   const ORDER = ['overview', 'wizard', 'containers', 'database', 'mobile', 'tasks', 'git', 'ports'];
   const TITLES = { overview: 'Overview', wizard: 'Project setup', containers: 'Containers', database: 'Database', mobile: 'Phone & emulator', tasks: 'Scripts', git: 'Git', ports: 'Ports', docker: 'Docker', setup: 'Setup' };
-  // Pages for the whole computer, not one project: always in the menu under "Panel".
+  // Pages for the whole computer, not one project: always in the menu under "This computer".
   const GLOBAL = ['docker', 'setup'];
 
   function page(def) { state.pages[def.key] = def; }
@@ -283,10 +284,9 @@ const DP = (() => {
         icon(def && def.icon ? def.icon : (plugin ? 'plugin' : key)), h('span', null, title));
     };
     clear(nav,
-      keys.filter((k) => !k.startsWith('plugin:')).map(link),
-      keys.some((k) => k.startsWith('plugin:')) ? h('div', { class: 'group' }, 'This project') : null,
-      keys.filter((k) => k.startsWith('plugin:')).map(link),
-      h('div', { class: 'group' }, 'Panel'),
+      keys.length ? h('div', { class: 'group' }, 'This project') : null,
+      keys.map(link),
+      h('div', { class: 'group' }, 'This computer'),
       GLOBAL.map(link));
   }
 
@@ -358,7 +358,7 @@ const DP = (() => {
     toast(`Added ${added.project.name}`, 'ok');
   }
 
-  /** The panel's own folder browser, for systems without a "choose folder" window. */
+  /** The app's own folder browser, for systems without a "choose folder" window. */
   function folderBrowser(start) {
     let current = start;
     const input = h('input', { type: 'text', style: { flex: 1 } });
@@ -383,26 +383,31 @@ const DP = (() => {
 
   function drawWelcome() {
     const main = document.getElementById('main');
-    clear(main, h('div', { class: 'page', style: { maxWidth: '640px', margin: '40px auto' } },
-      h('h1', null, 'Add a project folder'),
-      h('p', { class: 'sub' }, 'Pick any folder with code: one repo or a folder holding several. The panel finds its Docker Compose stacks, databases, scripts, git repos and mobile apps on its own, and works in each of them.'),
-      button('Add folder…', addFolder, { kind: 'primary', icon: 'plus' })));
+    const step = (title, text) => h('div', null, h('b', null, title), h('span', { class: 'small muted' }, text));
+    clear(main, h('div', { class: 'page welcome' },
+      h('span', { class: 'logo' }, icon('logo', 30)),
+      h('h1', null, 'Add your first project folder'),
+      h('p', { class: 'sub' }, 'Pick any folder with code: one repo or a folder holding several. The app finds its Docker Compose stacks, databases, scripts, git repos and mobile apps on its own.'),
+      button('Add a folder…', addFolder, { kind: 'primary', icon: 'plus' }),
+      h('div', { class: 'steps' },
+        step('1. Add a folder', 'Nothing is written into it unless you ask.'),
+        step('2. See what it holds', 'Overview lists stacks, databases, apps and repos.'),
+        step('3. Start and connect', 'Start the stack, open the database, connect a phone.'))));
   }
 
   // Header ----------------------------------------------------------------------------------------------------
 
   function drawTop() {
     const top = document.getElementById('top');
-    const select = h('select', { title: 'Project folder', onchange: (e) => openProject(e.target.value) },
+    const select = h('select', { title: state.project ? `Project folder: ${state.project.path}` : 'Project folder', onchange: (e) => openProject(e.target.value) },
       state.workspaces.map((w) => h('option', { value: w.id, selected: state.project && w.id === state.project.id }, w.name + (w.exists ? '' : ' (missing)'))));
     if (!state.workspaces.length) select.appendChild(h('option', null, 'No folders yet'));
     clear(top,
-      h('div', { class: 'brand' }, icon('logo', 18), 'Ervin Dev Tools'),
+      h('div', { class: 'brand' }, h('span', { class: 'logo' }, icon('logo', 17)), h('span', { class: 'name' }, 'Ervin Dev Tools')),
       h('div', { class: 'project-pick' }, select,
         button(null, addFolder, { icon: 'plus', kind: 'ghost icon', title: 'Add a project folder' }),
         state.project ? button(null, async () => { await openProject(state.project.id, state.page, { rescan: true }); toast('Folder scanned again', 'ok'); },
           { icon: 'refresh', kind: 'ghost icon', title: 'Scan the folder again (after adding a compose file, an app, a repo…)' }) : null),
-      state.project ? h('span', { class: 'faint small mono', title: state.project.path, style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 } }, state.project.path) : null,
       h('div', { class: 'spacer' }),
       h('div', { class: 'indicators', id: 'indicators' }));
     drawIndicators();
@@ -421,8 +426,8 @@ const DP = (() => {
         h('div', { class: `meter ${free < 1500 ? 'bad' : free < 3000 ? 'warn' : ''}` }, h('i', { style: { width: `${Math.round(used * 100)}%` } })),
         `${fmt.mb(free)} free`));
     }
-    items.push(h('div', { class: 'ind', title: s.engine.detail }, lamp(s.engine.ok ? 'green' : 'red'), h('span', { class: 'label' }, s.engine.name || 'Containers')));
-    if (s.light_mode) items.push(h('span', { class: 'tag', title: 'Light mode: dev servers, Metro, Gradle and emulators get a memory cap and a lower priority (Setup)' }, 'light'));
+    items.push(h('div', { class: 'ind', title: s.engine.detail }, lamp(s.engine.ok ? 'green' : 'amber'), h('span', { class: 'label' }, s.engine.name || 'Containers')));
+    if (s.light_mode) items.push(h('span', { class: 'tag', title: 'Memory saver: dev servers, Metro, Gradle and emulators get a memory cap and a lower priority (Setup)' }, 'Memory saver'));
     clear(el, items);
   }
 

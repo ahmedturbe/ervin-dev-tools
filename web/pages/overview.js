@@ -29,6 +29,32 @@
     return h('div', { class: 'kv' }, rows);
   }
 
+  /** The one thing to do now, as a highlighted line with its button: blue = a next step, amber = needs you, green = all set. */
+  function nextStep(ctx, data) {
+    const stacks = data.stacks.filter((s) => !s.error);
+    if (!stacks.length) return null;
+    const line = (kind, iconName, title, text, ...buttons) => h('div', { class: `next ${kind}` },
+      h('span', { class: 'step-icon' }, icon(iconName, 17)),
+      h('div', { class: 'grow' }, h('b', null, title), text ? h('span', { class: 'small muted' }, text) : null),
+      buttons);
+    if (!data.engine.ok) {
+      return line('warn', 'docker', 'The container engine is not running', data.engine.detail,
+        button('Start the engine', () => run('/api/containers/engine', {}), { kind: 'primary', icon: 'play' }));
+    }
+    const stopped = stacks.find((s) => s.running.length < s.total);
+    if (stopped) {
+      const name = stopped.rel === '.' ? 'the stack' : `${stopped.rel}`;
+      return line('', 'play', `Start ${name}`,
+        `${stopped.running.length} of ${stopped.total} services run. Starting brings up the rest; data in volumes is kept.`,
+        button(`Start ${name}`, () => run('/api/containers/action', { action: 'up', dir: stopped.dir }), { kind: 'primary', icon: 'play' }));
+    }
+    const pages = ctx.project.pages || [];
+    return line('done', 'check', 'Everything is running',
+      data.links.length ? 'Open a local page on the right, or go on to the database or the phone.' : 'Go on to the database or the phone.',
+      pages.includes('database') ? button('Database', () => DP.go('database'), { icon: 'database' }) : null,
+      pages.includes('mobile') ? button('Phone & emulator', () => DP.go('mobile'), { icon: 'mobile' }) : null);
+  }
+
   DP.page({
     key: 'overview', title: 'Overview', icon: 'overview', interval: 5000,
     render(ctx) {
@@ -38,15 +64,16 @@
         button('Editor', () => api.post('/api/open', { kind: 'editor', target: p.path }), { icon: 'external', small: true, title: 'Open the folder in VS Code (or another editor on PATH)' }),
         button('Terminal', () => api.post('/api/open', { kind: 'terminal', target: p.path }), { icon: 'terminal', small: true }),
         button('Rename', async () => {
-          const name = await ask({ title: 'Rename', label: 'The name shown in the panel (the folder keeps its name).', value: p.name });
+          const name = await ask({ title: 'Rename', label: 'The name shown in the app (the folder keeps its name).', value: p.name });
           if (name) { await api.post('/api/workspaces/rename', { project: p.id, name }); await DP.loadWorkspaces(); await DP.openProject(p.id, 'overview', { rescan: true }); }
         }, { small: true, kind: 'ghost' }),
         button('Remove from list', async () => {
-          if (!(await confirm(`Take ${p.name} off the panel's list? Nothing in the folder is changed or deleted.`, { ok: 'Remove', danger: true }))) return;
+          if (!(await confirm(`Take ${p.name} off the app's list? Nothing in the folder is changed or deleted.`, { ok: 'Remove', danger: true }))) return;
           const data = await api.post('/api/workspaces/remove', { project: p.id });
           await DP.loadWorkspaces();
           await DP.openProject(data.workspaces[0] && data.workspaces[0].id);
         }, { small: true, kind: 'ghost' }));
+      ctx.data.next = h('div');
       ctx.data.stacks = h('div', { class: 'stack' }, h('div', { class: 'faint' }, 'Reading…'));
       ctx.data.links = h('div', { class: 'stack' });
       ctx.data.running = h('div', { class: 'stack' });
@@ -54,6 +81,7 @@
         h('div', { class: 'row', style: { alignItems: 'flex-start', marginBottom: '14px' } },
           h('div', { class: 'grow' }, h('h1', null, p.name), h('div', { class: 'muted mono small' }, p.path)), actions),
         p.error ? h('div', { class: 'note error', style: { marginBottom: '12px' } }, p.error) : null,
+        ctx.data.next,
         p.facts.truncated ? h('div', { class: 'note warn', style: { marginBottom: '12px' } }, 'This folder is very big; the scan stopped early. Add a .edt.json with "scan_depth": 2, or add the subfolder you work in.') : null,
         h('div', { class: 'cols' },
           card('Stacks', ctx.data.stacks),
@@ -68,13 +96,18 @@
       const data = await api.get('/api/overview', { project: ctx.project.id });
       if (!ctx.alive) return;
       clear(ctx.data.stacks, data.stacks.length ? data.stacks.map((s) => {
-        const color = s.error ? 'red' : s.unhealthy.length ? 'amber' : s.running.length === 0 ? 'red' : s.running.length >= s.total ? 'green' : 'amber';
+        const color = s.error ? 'red' : s.unhealthy.length ? 'amber' : s.running.length === 0 ? '' : s.running.length >= s.total ? 'green' : 'amber';
         return h('div', { class: 'row nowrap' }, lamp(data.engine.ok ? color : ''),
           h('div', { class: 'grow' }, h('b', { class: 'mono' }, s.rel === '.' ? 'this folder' : s.rel), h('div', { class: 'small muted' },
             !data.engine.ok ? data.engine.detail : s.error ? s.error.split('\n')[0] : `${s.running.length} of ${s.total} running` + (s.unhealthy.length ? `, unhealthy: ${s.unhealthy.join(', ')}` : ''))),
-          button(null, () => run('/api/containers/action', { action: 'up', dir: s.dir }), { icon: 'play', small: true, title: 'Start', disabled: !data.engine.ok }),
-          button(null, () => run('/api/containers/action', { action: 'stop', dir: s.dir }), { icon: 'stop', small: true, title: 'Stop', disabled: !data.engine.ok || !s.running.length }));
+          s.running.length < s.total
+            ? button('Start', () => run('/api/containers/action', { action: 'up', dir: s.dir }), { icon: 'play', small: true, disabled: !data.engine.ok })
+            : null,
+          s.running.length
+            ? button('Stop', () => run('/api/containers/action', { action: 'stop', dir: s.dir }), { icon: 'stop', small: true, disabled: !data.engine.ok, title: 'Stop the containers; data in volumes is kept' })
+            : null);
       }) : h('div', { class: 'faint' }, 'No Docker Compose here.'));
+      clear(ctx.data.next, nextStep(ctx, data));
       clear(ctx.data.links, data.links.length ? data.links.map((l) => h('div', { class: 'row nowrap' },
         h('a', { href: '#', onclick: (e) => { e.preventDefault(); openUrl(l.url); }, class: 'grow' }, l.label), h('span', { class: 'faint small mono' }, l.url.replace(/^https?:\/\//, ''))))
         : h('div', { class: 'faint' }, 'Local pages show here once their containers or dev servers run.'));
@@ -82,7 +115,7 @@
         h('a', { href: '#', class: 'grow', onclick: (e) => { e.preventDefault(); DP.logs.follow(j.key, true); } }, j.title),
         j.url ? button(null, () => openUrl(j.url), { icon: 'external', small: true, title: j.url }) : null,
         button(null, () => run('/api/jobs/stop', { key: j.key }), { icon: 'stop', small: true, kind: 'danger', title: 'Stop' })))
-        : h('div', { class: 'faint' }, 'Nothing started from the panel is running.'));
+        : h('div', { class: 'faint' }, 'Nothing started from the app is running.'));
     },
   });
 })();

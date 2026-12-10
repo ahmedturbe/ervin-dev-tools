@@ -61,7 +61,7 @@
       booting ? h('div', { class: 'muted small', style: { marginTop: '4px' } }, 'Booting… the buttons work once Android is up.') : null,
       ready && !booting ? h('div', { class: 'row small', style: { marginTop: '4px' } },
         lamp(tColor), h('span', null, tText),
-        wanted ? [h('span', { class: 'faint' }, '·'), lamp(app && app.running ? 'green' : app && app.installed ? '' : 'red'),
+        wanted ? [h('span', { class: 'faint' }, '·'), lamp(app && app.running ? 'green' : app && app.installed ? '' : 'amber'),
           h('span', null, `${wanted}: ${app && app.running ? 'open' : app && app.installed ? 'installed, closed' : 'not installed'}`)] : null) : null);
     const buttons = ready && !booting ? h('div', { class: 'row', style: { marginTop: '8px' } },
       tColor === 'green'
@@ -81,7 +81,7 @@
       button('Install APK…', () => installApk(d, data.apks), { small: true, disabled: on('install') }),
       data.apps.some((a) => ['expo', 'react-native', 'android'].includes(a.framework))
         ? button('Build & install', async () => {
-          if (await confirm('Builds the debug app with Gradle and installs it on this device. The first build takes several minutes and a few GB of memory; Light mode caps it.', { title: 'Build & install', ok: 'Build' }))
+          if (await confirm('Builds the debug app with Gradle and installs it on this device. The first build takes several minutes and a few GB of memory; The memory saver caps it.', { title: 'Build & install', ok: 'Build' }))
             await run('/api/mobile/build', { serial: d.serial, app: ctx.data.app });
         }, { small: true, disabled: on('build') }) : null,
       d.kind === 'usb' ? button('Use over Wi-Fi', () => run('/api/mobile/wifi', { serial: d.serial, action: 'connect' }), { small: true, title: 'adb over Wi-Fi: after this the cable can go (same network)' }) : null,
@@ -100,7 +100,7 @@
         button('Connect phone', () => run('/api/mobile/connect', { action: 'connect' }), { small: true, kind: 'primary', icon: 'play', disabled: ready.length !== 1,
           title: ready.length === 1 ? '' : (ready.length ? 'More than one device: use the buttons on its row' : 'Plug the phone in first') }),
         button('Disconnect phone', () => run('/api/mobile/connect', { action: 'disconnect' }), { small: true, icon: 'stop', disabled: !metro && !tunnelsOn })),
-      h('div', { class: 'muted small' }, ready.length ? 'Puts the tunnels on, starts Metro (light mode) and opens the app once Metro answers. Disconnect closes the app, removes the tunnels and stops Metro; the containers keep running.'
+      h('div', { class: 'muted small' }, ready.length ? 'Puts the tunnels on, starts Metro (memory saver) and opens the app once Metro answers. Disconnect closes the app, removes the tunnels and stops Metro; the containers keep running.'
         : 'Plug the phone in, unlock it and allow USB debugging; then Connect phone.') ,
       o.needs_service ? h('div', { class: 'faint small' }, `Needs the ${o.needs_service} container running (Containers → Start all).`) : null);
     }
@@ -117,7 +117,7 @@
     const c = card(h('div', { class: 'row grow' }, h('h2', null, 'Phones and emulators'), h('span', { class: 'muted small' }, `${list.length} connected`),
       data.tunnel_ports.length ? h('span', { class: 'faint small', title: 'Set "tunnels" under "mobile" in .edt.json to change them' },
         `tunnels: ${data.tunnel_ports.map((p) => p.port + (p.label ? ` ${p.label}` : '')).join(', ')}`) : null),
-    !data.android.adb ? h('div', { class: 'note error', style: { margin: '10px 12px' } }, 'adb is not installed: see Tools below.') : null,
+    !data.android.adb ? h('div', { class: 'note warn', style: { margin: '10px 12px' } }, 'adb is not installed: see Tools below.') : null,
     data.android.error && data.android.adb ? h('div', { class: 'note warn', style: { margin: '10px 12px' } }, data.android.error) : null,
     list.length ? list.map((d) => deviceBlock(ctx, d, data))
       : h('div', { class: 'empty' }, 'No phone or emulator. Plug in an Android phone with USB debugging on (Settings → Developer options), or start an emulator below.'));
@@ -134,12 +134,12 @@
     const picker = data.apps.length > 1 ? h('select', { onchange: (e) => { ctx.data.app = e.target.value; ctx.data.last = null; DP.refreshNow(); } },
       data.apps.map((a) => h('option', { value: a.rel, selected: a.rel === data.app }, `${a.name} (${a.framework}, ${a.rel})`))) : null;
     return card(h('div', { class: 'row grow' }, h('h2', null, rn.length ? 'Metro (JS for the app)' : 'App'), picker, h('div', { class: 'grow' }),
-      rn.length ? [lamp(m.running ? 'green' : job ? 'amber' : 'red', null, job && !m.running), h('span', { class: 'small' }, m.running ? 'running on 8081' : job ? 'starting…' : 'stopped'),
+      rn.length ? [lamp(m.running ? 'green' : job ? 'amber' : '', null, job && !m.running), h('span', { class: 'small' }, m.running ? 'running on 8081' : job ? 'starting…' : 'stopped'),
         job || m.running
-          ? button('Stop Metro', () => run('/api/mobile/metro', { action: 'stop' }), { small: true, icon: 'stop', disabled: !job, title: job ? '' : 'Started outside the panel' })
+          ? button('Stop Metro', () => run('/api/mobile/metro', { action: 'stop' }), { small: true, icon: 'stop', disabled: !job, title: job ? '' : 'Started outside the app' })
           : button('Start Metro', () => run('/api/mobile/metro', { action: 'start', app: ctx.data.app }), { small: true, icon: 'play', kind: 'primary' })] : null),
     h('div', { class: 'muted small' },
-      rn.length ? (data.light_mode ? 'Light mode: 4 workers, a memory cap and a lower priority; the cache stays between restarts. ' : '')
+      rn.length ? (data.light_mode ? 'Memory saver: 4 workers, a memory cap and a lower priority; the cache stays between restarts. ' : '')
         + 'With the tunnels on, the app on the device loads its JS from here; press Reload in the dev menu after a change it misses.' : '',
       flutter.length ? ' Flutter: run `flutter run` in the app folder (Scripts or a terminal); devices and emulators here are the same ones Flutter sees.' : '',
       data.app_id ? h('div', { class: 'faint', style: { marginTop: '4px' } }, `App id: ${data.app_id}`) : h('div', { class: 'note warn', style: { marginTop: '6px' } },
@@ -211,14 +211,14 @@
       notes.length ? h('tr', null, h('td'), h('td', { colspan: 6 }, h('div', { class: 'note warn small' }, notes.join(' ')))) : null];
     });
     const c = card(h('div', { class: 'row grow' }, h('h2', null, 'Emulators'), h('span', { class: 'muted small' }, 'run next to the phone, no Android Studio'), h('div', { class: 'grow' }),
-      accel ? h('span', { class: 'small', title: accel.detail }, lamp(accel.ok ? 'green' : 'red'), ' ', accel.ok ? 'acceleration ok' : 'no acceleration') : null,
+      accel ? h('span', { class: 'small', title: accel.detail }, lamp(accel.ok ? 'green' : 'amber'), ' ', accel.ok ? 'acceleration ok' : 'no acceleration') : null,
       button('New emulator…', () => newEmulator(data), { small: true, icon: 'plus', disabled: !e.images.length })),
     !e.emulator ? h('div', { class: 'note warn', style: { margin: '10px 12px' } }, 'The emulator is not installed: download the command-line tools (Tools), then install "emulator" and a system image.') : null,
     accel && !accel.ok ? h('div', { class: 'note warn', style: { margin: '10px 12px' } }, accel.hint || accel.detail) : null,
     e.avds.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'grid compact' },
       h('thead', null, h('tr', null, ['', 'Emulator', 'Android', 'Memory', 'Screen', 'State', ''].map((t) => h('th', null, t)))), h('tbody', null, rows)))
       : h('div', { class: 'empty' }, e.images.length ? 'No emulator yet: New emulator… makes one from an installed system image.' : 'No emulator and no system image yet (see Tools).'),
-    data.light_mode ? h('div', { class: 'faint small', style: { padding: '8px 12px' } }, 'Light mode: an emulator gets at most 2 GB, 2 cores, no sound, a lower priority and a memory cap, so the laptop slows down instead of freezing.') : null);
+    data.light_mode ? h('div', { class: 'faint small', style: { padding: '8px 12px' } }, 'Memory saver: an emulator gets at most 2 GB, 2 cores, no sound, a lower priority and a memory cap, so the laptop slows down instead of freezing.') : null);
     c.body.classList.add('flush');
     return c;
   }
@@ -229,7 +229,7 @@
     if (s.mac) {
       const req = s.requirements || [];
       if (req.length) {
-        pieces.push(h('div', { class: 'checks' }, req.map((r) => [lamp(r.ok ? 'green' : 'red'), h('span', null, r.name),
+        pieces.push(h('div', { class: 'checks' }, req.map((r) => [lamp(r.ok ? 'green' : 'amber'), h('span', null, r.name),
           h('span', { class: `small ${r.ok ? 'faint mono' : 'muted'}` }, r.ok ? (r.detail || 'ok') : r.hint)])));
       }
       if (!s.xcode.ok) pieces.push(h('div', { class: 'note warn' }, s.xcode.detail));
@@ -299,7 +299,7 @@
       return button(t.action_label, () => run('/api/mobile/tools', { action: t.action }), { small: true, title: 'The official release, its SHA-256 checked' });
     };
     const grid = h('div', { class: 'checks' }, data.tools.map((t) => [
-      lamp(t.ok ? 'green' : 'red'), h('span', null, t.name),
+      lamp(t.ok ? 'green' : 'amber'), h('span', null, t.name),
       h('div', { class: 'row nowrap' }, h('span', { class: `small ${t.ok ? 'faint mono' : 'muted'} grow`, style: { overflow: 'hidden', textOverflow: 'ellipsis' }, title: t.detail || t.hint || '' }, t.ok ? (t.detail || 'ok') : (t.hint || 'missing')), action(t)),
     ]));
     const pkg = h('input', { type: 'text', value: data.emulators.recommended_package, style: { flex: 1, minWidth: '260px' }, class: 'mono',

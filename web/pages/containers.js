@@ -8,7 +8,12 @@
     if (row.state === 'running' && (row.health === '' || row.health === 'healthy')) return ['green', row.health === 'healthy' ? 'running · healthy' : 'running'];
     if (row.state === 'running') return ['amber', `running · ${row.health}`];
     if (['restarting', 'created', 'starting', 'paused'].includes(row.state)) return ['amber', row.state];
-    if (row.state === 'exited' || row.state === 'dead') return ['red', row.status ? row.status.replace(/\s*\(.*$/, '').toLowerCase() : 'stopped'];
+    if (row.state === 'exited' || row.state === 'dead') {
+      // Stopped is idle (grey); only a crash (a non-zero exit code other than a stop signal, or dead) is red.
+      const code = /\((\d+)\)/.exec(row.status || '');
+      const failed = row.state === 'dead' || (code && !['0', '137', '143'].includes(code[1]));
+      return [failed ? 'red' : '', failed ? `failed · exit ${code ? code[1] : row.state}` : 'stopped'];
+    }
     return ['', row.profiles && row.profiles.length ? 'tool, not started by Start all' : 'not created'];
   }
 
@@ -49,7 +54,7 @@
       empty: 'This compose file has no services.',
     });
     const c = card(h('div', { class: 'row grow' },
-      lamp(!ok ? '' : running === 0 ? 'red' : running === stack.services.filter((s) => !(s.profiles || []).length).length ? 'green' : 'amber', null, stack.busy),
+      lamp(!ok ? '' : running === 0 ? '' : running === stack.services.filter((s) => !(s.profiles || []).length).length ? 'green' : 'amber', null, stack.busy),
       h('h2', null, stack.name), h('span', { class: 'faint mono small' }, stack.rel), h('div', { class: 'grow' }),
       button('Start all', () => run('/api/containers/action', { action: 'up', dir: stack.dir }), { icon: 'play', small: true, kind: 'primary', disabled: !ok || stack.busy }),
       button('Stop all', () => run('/api/containers/action', { action: 'stop', dir: stack.dir }), { icon: 'stop', small: true, disabled: !ok || stack.busy || !running }),
@@ -84,8 +89,8 @@
       if (!ctx.alive) return;
       const custom = data.custom;
       clear(ctx.data.top,
-        !data.engine.ok ? h('div', { class: 'note error', style: { marginBottom: '12px' } }, h('b', null, 'No container engine answers. '), data.engine.detail,
-          h('div', { style: { marginTop: '8px' } }, button('Start the engine', () => run('/api/containers/engine', {}), { small: true }))) : null,
+        !data.engine.ok ? h('div', { class: 'note warn', style: { marginBottom: '12px' } }, h('b', null, 'No container engine answers. '), data.engine.detail,
+          h('div', null, button('Start the engine', () => run('/api/containers/engine', {}), { small: true, kind: 'primary', icon: 'play' }))) : null,
         custom.has_start || custom.has_stop ? h('div', { class: 'card', style: { marginBottom: '12px' } }, h('div', { class: 'body row' },
           h('div', { class: 'grow' }, h('b', null, 'This project\'s own scripts'), h('div', { class: 'small muted' }, 'From .edt.json: they start and stop the stack the project\'s way.')),
           custom.has_start ? button(custom.start_label || 'Start containers', () => run('/api/containers/action', { action: 'custom_start' }), { icon: 'play', kind: 'primary' }) : null,

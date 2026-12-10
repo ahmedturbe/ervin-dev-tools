@@ -1,4 +1,4 @@
-/* Setup: light mode, the window, the tools this computer has, the folder list and the panel itself. */
+/* Setup: the memory saver (light mode), the window, the tools this computer has, the folder list and the app itself. */
 'use strict';
 
 (() => {
@@ -34,8 +34,8 @@
       ctx.data.tools = h('div', null, h('div', { class: 'faint' }, 'Checking the tools… (a few seconds)'));
       ctx.data.folders = h('div');
       ctx.data.about = h('div');
-      clear(ctx.el, h('h1', null, 'Setup'), h('p', { class: 'sub' }, 'The panel\'s own settings and what this computer has for it.'),
-        h('div', { class: 'cols' }, card('Settings', ctx.data.settings), card('Project folders', ctx.data.folders), card('This panel', ctx.data.about)),
+      clear(ctx.el, h('h1', null, 'Setup'), h('p', { class: 'sub' }, 'The app\'s own settings and what this computer has for it.'),
+        h('div', { class: 'cols' }, card('Settings', ctx.data.settings), card('Project folders', ctx.data.folders), card('This app', ctx.data.about)),
         h('div', { style: { height: '12px' } }),
         card('Tools on this computer', ctx.data.tools),
         h('div', { style: { height: '12px' } }),
@@ -50,15 +50,15 @@
     const [settings, workspaces] = await Promise.all([api.get('/api/settings'), api.get('/api/workspaces')]);
     if (!ctx.alive) return;
     const light = h('input', { type: 'checkbox', checked: settings.light_mode, onchange: async (e) => {
-      await api.post('/api/settings', { light_mode: e.target.checked }); toast(e.target.checked ? 'Light mode on' : 'Light mode off', 'ok');
+      await api.post('/api/settings', { light_mode: e.target.checked }); toast(e.target.checked ? 'Memory saver on' : 'Memory saver off', 'ok');
     } });
-    const windowMode = h('select', { onchange: async (e) => { await api.post('/api/settings', { window: e.target.value }); toast('Used the next time the panel opens.', 'ok'); } },
+    const windowMode = h('select', { onchange: async (e) => { await api.post('/api/settings', { window: e.target.value }); toast('Used the next time the app opens.', 'ok'); } },
       h('option', { value: 'app', selected: settings.window === 'app' }, 'its own window'),
       h('option', { value: 'browser', selected: settings.window === 'browser' }, 'a tab in the default browser'));
     clear(ctx.data.settings, h('div', { class: 'stack' },
-      h('label', { class: 'check' }, light, h('b', null, 'Light mode')),
+      h('label', { class: 'check' }, light, h('b', null, 'Memory saver')),
       h('div', { class: 'small muted', style: { marginTop: '-6px' } }, 'Dev servers, Metro, Gradle and emulators run at a lower priority and, on Linux, with a memory cap, so a laptop with little memory slows down instead of freezing. Metro uses 4 workers and Gradle 4 GB.'),
-      h('div', null, h('div', { class: 'small muted' }, 'Open the panel in'), windowMode)));
+      h('div', null, h('div', { class: 'small muted' }, 'Open the app in'), windowMode)));
 
     clear(ctx.data.folders, workspaces.workspaces.length ? workspaces.workspaces.map((w) => h('div', { class: 'row nowrap', style: { marginBottom: '6px' } },
       lamp(w.exists ? 'green' : 'red', w.exists ? '' : 'The folder is missing'),
@@ -80,10 +80,10 @@
       h('div', null, 'Settings'), h('div', { class: 'mono' }, settings.paths.config),
       h('div', null, 'Logs'), h('div', { class: 'mono' }, settings.paths.cache),
       h('div', null, 'Downloaded tools'), h('div', { class: 'mono' }, settings.paths.tools)),
-    h('div', { style: { marginTop: '10px' } }, button('Stop the panel', async () => {
-      if (!(await confirm('Stop the panel\'s server? Containers, Metro, dev servers and emulators keep running. Open the panel again from its launcher.', { ok: 'Stop', danger: true }))) return;
+    h('div', { style: { marginTop: '10px' } }, button('Stop the app', async () => {
+      if (!(await confirm('Stop the app\'s server? Containers, Metro, dev servers and emulators keep running. Open the app again from its launcher.', { ok: 'Stop', danger: true }))) return;
       await api.post('/api/quit', {});
-      document.body.innerHTML = '<p style="padding:40px;font:15px system-ui">The panel is stopped. Open it again from its launcher.</p>';
+      document.body.innerHTML = '<p style="padding:40px;font:15px system-ui">The app is stopped. Open it again from its launcher.</p>';
     }, { small: true, kind: 'danger' })));
 
     const tools = await api.get('/api/tools');
