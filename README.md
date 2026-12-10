@@ -1,11 +1,11 @@
 # Ervin Dev Tools
 
 One light window for the local side of any project: its containers, databases, phones and emulators, scripts, git
-repos and ports. It runs on **Linux, macOS and Windows** and needs only **Python 3.9+**. There is nothing to
-`pip install`, no Electron, no Docker Desktop and no Android Studio. Xcode is needed only where Apple gives no other way.
+repos and ports. It runs on **Linux, macOS and Windows** as one program with nothing else to install: no Python or
+Node, no Electron, no Docker Desktop and no Android Studio. Xcode is needed only where Apple gives no other way.
 
 Pick a folder, either one repo or a folder holding several, and the tool finds what is in it. A small local server
-serves the window. It opens as an app window of Chrome or Edge (no tabs, no address bar), or as a browser tab.
+serves the page, which opens in the app's own window (the system's web view, so no browser is involved).
 
 | Instead of | Ervin Dev Tools uses |
 |---|---|
@@ -16,19 +16,49 @@ serves the window. It opens as an app window of Chrome or Edge (no tabs, no addr
 
 ## Install
 
-| System | Once |
-|---|---|
-| Linux | `./install.sh`: "Ervin Dev Tools" in the app menu and on the desktop, in a folder's right-click "Open With", and `edt [folder]` in a terminal |
-| macOS | `./install.sh`: `~/Applications/Ervin Dev Tools.app` (Spotlight and Launchpad find it) and `edt [folder]` |
-| Windows | double-click `install.cmd`: "Ervin Dev Tools" in the Start menu and on the desktop, and `edt [folder]` in a new terminal |
+One command, for this user only (no administrator rights). It downloads the newest release for your system,
+checks its SHA-256 against the release's `SHA256SUMS`, and adds the launchers and the `edt` command:
 
-The installer opens the tool right away. After that it starts from its shortcut like any other program. `edt` is
-short for `ervin-dev-tools`; both commands work.
+| System | Run in a terminal | You get |
+|---|---|---|
+| Linux | `curl -fsSL https://github.com/ahmedturbe/ervin-dev-tools/releases/latest/download/install.sh \| sh` | "Ervin Dev Tools" in the app menu and on the desktop, in a folder's right-click "Open With", and `edt [folder]` |
+| macOS | the same command | `~/Applications/Ervin Dev Tools.app` (Spotlight and Launchpad find it) and `edt [folder]` |
+| Windows | PowerShell: `irm https://github.com/ahmedturbe/ervin-dev-tools/releases/latest/download/install.ps1 \| iex` | "Ervin Dev Tools" in the Start menu and on the desktop, and `edt [folder]` in a new terminal |
 
-Without installing: `python3 ervin-dev-tools.py [folder]` (`py ervin-dev-tools.py` on Windows).
+The installer opens the app right away; after that it starts from its launcher like any other program. `edt` is
+short for `ervin-dev-tools`; both commands work. Run the installer again to update, or with `--remove`
+(Windows: `-Remove`) to take the app away; settings stay.
 
-On macOS, keep the folder out of Desktop, Documents and Downloads, or answer **Allow** when macOS asks whether the
-tool may read it. If the app doesn't open, its output is in `~/Library/Logs/ervin-dev-tools.log`.
+You can also download the archive for your system from the [releases page](https://github.com/ahmedturbe/ervin-dev-tools/releases),
+unpack it and run `./install.sh` (Windows: double-click `install.cmd`).
+
+Linux: the own window needs WebKitGTK 4.1, which desktop Ubuntu, Mint, Debian 12+ and Fedora already have
+(`sudo apt install libwebkit2gtk-4.1-0` otherwise). Without it the installer takes the build that opens the page in
+your browser instead.
+
+### Why macOS and Windows may warn, and why it is safe to go on
+
+Apple and Microsoft show a warning for programs that are not signed with a certificate bought from them (Apple
+Developer Program, about $99 a year; a Windows code-signing certificate costs more). This free, open project has
+neither, so:
+
+- **macOS** may say *"Ervin Dev Tools" cannot be opened because Apple cannot check it for malicious software*.
+- **Windows** SmartScreen may say *Windows protected your PC*, and some antivirus tools are wary of new Go programs.
+
+The warning only means "not signed by a paid certificate"; it says nothing about what the program does. The code is
+all here, every release is built by GitHub Actions from this repository (see `.github/workflows/release.yml`),
+and `SHA256SUMS` lets you check that the file you have is the one that was built.
+
+- **The install commands above avoid the warning:** files fetched by `curl` or PowerShell are not marked as
+  "downloaded from the internet", and the installer checks the checksum itself.
+- **Downloaded with a browser, macOS:** open System Settings → Privacy & Security, scroll to the message about Ervin
+  Dev Tools and click **Open Anyway**; or run `xattr -dr com.apple.quarantine "/path/to/Ervin Dev Tools.app"`. Running
+  `./install.sh` from the unpacked folder does the same for you.
+- **Downloaded with a browser, Windows:** click **More info → Run anyway**, or right-click the zip → Properties →
+  **Unblock** before unpacking. `install.cmd` unblocks the installed files for you.
+
+macOS asks once whether the app may read a project folder in Desktop, Documents or Downloads: answer
+**Allow**.
 
 ## What each page does
 
@@ -192,37 +222,53 @@ Nothing is written into project folders unless you ask for it.
 
 ```
 edt [folder]       open the window (and add the folder); same as ervin-dev-tools [folder]
-edt --server       only the server, prints its address
+edt --server       only the server, prints its address (open it in any browser)
 edt --stop         stop the server (started servers, Metro and emulators keep running)
+edt --version      the installed version
 ```
+
+Closing the window hides it; the server stays up for a while so the next start is instant, then quits on its own.
+Setup → "the window opens in" switches to a browser tab instead of the own window.
 
 ## Roadmap
 
-- **0.1 (this version):** containers without Docker Desktop: the **Docker** page (the engine itself, every
-  container, images, volumes with backups, networks) and **Project setup** (see above).
-- **0.2:** a database studio: saved connections to any server (also over SSH), write mode per connection
-  (off by default, always confirmed), editing rows, a SQL editor with completion and history, import and export,
-  creating databases and users.
-- **0.3:** a local web server: `https://project.localhost` for every project with local HTTPS, new projects from
+- **0.1:** containers without Docker Desktop: the **Docker** page (the engine itself, every container, images,
+  volumes with backups, networks) and **Project setup** (see above). Written in Python.
+- **0.2 (this version):** the same tool as one Go program: ready-made downloads for Linux, macOS and Windows with
+  checksums, its own window, no Python needed.
+- **0.3:** a database studio: write mode per database (off by default, always confirmed), a SQL window with history,
+  importing `.sql`, CSV, Excel and JSON files (tables made and filled for you), copying between databases, export.
+- **0.4:** a local web server: `https://project.localhost` for every project with local HTTPS, new projects from
   templates, PHP, Node and database versions as one choice.
-- **0.4:** ready-made downloads per system, `pipx install ervin-dev-tools`.
 
 ## Development
 
+Go 1.26 or newer (`go.mod` names the exact toolchain; with `GOTOOLCHAIN=auto`, the default, Go fetches it).
+
 ```
-python3 -m unittest discover -s tests
+go test ./...                              # unit tests: no Docker, phone or browser needed
+go build -o edt ./cmd/edt && ./edt         # the app; this build opens the page in Chrome's app mode or a browser
+EDT_BINARY=$PWD/edt python3 tests/smoke.py # starts the real server with temporary settings, calls every page
 ```
 
-The tests need no Docker, phone or browser. They run on Linux, macOS and Windows with the oldest and the newest
-supported Python on every push (see `.github/workflows/ci.yml`), together with a smoke test that starts the server
-and opens every page's API.
+The own window comes with `-tags window` (Wails v3 over the system's web view):
+
+| System | Build | Needs |
+|---|---|---|
+| Linux | `go build -tags window,gtk3,production ./cmd/edt` | cgo; `sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev` |
+| macOS | `go build -tags window,production ./cmd/edt` | cgo; Xcode command line tools |
+| Windows | `GOOS=windows go build -tags window,production ./cmd/edt` | nothing more: builds on any system |
+
+`tools/package.sh` makes the release archives; CI runs the tests and the smoke test on Linux, macOS and Windows,
+builds the window on each system and installs the packed app on each (see `.github/workflows/`). A tag `v*` makes
+a release.
 
 Code layout:
 
-- `ervin_dev_tools/core`: platform, scanning, jobs, Compose, databases, Android, iOS;
-- `ervin_dev_tools/api`: the JSON routes;
-- `ervin_dev_tools/web`: the page, plain JS and CSS with no build step;
-- `ervin_dev_tools/presets` and `ervin_dev_tools/plugins`: shipped presets and plugins (none yet).
+- `cmd/edt`: the program: command line, server start, the own window;
+- `internal/…`: one package per part: `plat` (what differs between systems), `detect` (the folder scan), `jobs`,
+  `compose`, `dockerctl`, `db`, `mobile`, `blueprint` (project setup), `routes` (the smaller JSON routes);
+- `web/`: the page, plain JS and CSS with no build step, built into the program.
 
 Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
 

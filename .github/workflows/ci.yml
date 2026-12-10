@@ -10,84 +10,130 @@ permissions:
 
 jobs:
   test:
-    name: ${{ matrix.os }} · Python ${{ matrix.python }}
+    name: ${{ matrix.os }} · tests and smoke test
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        python: ["3.9", "3.13"]
-        exclude:
-          # setup-python has no 3.9 for the newest Ubuntu (3.9 is past its end of life), but Apple still ships it
-          # with macOS: it is tested on the Ubuntu before.
-          - os: ubuntu-latest
-            python: "3.9"
-        include:
-          - os: ubuntu-24.04
-            python: "3.9"
-          # Apple silicon runners are often short: an Intel Mac too, so a run always has a Mac in it.
-          - os: macos-15-intel
-            python: "3.13"
+        # Apple silicon runners are often short: an Intel Mac too, so a run always has a Mac in it.
+        os: [ubuntu-latest, macos-latest, macos-15-intel, windows-latest]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-go@v5
         with:
-          python-version: ${{ matrix.python }}
+          go-version-file: go.mod
+      - run: go vet ./...
       - name: Unit tests
-        run: python -m unittest discover -s tests -v
-      - name: Smoke test (real server, every page)
-        run: python tests/smoke.py
+        run: go test -race ./...
+      - name: Smoke test (real server, every page; Python only drives it)
+        shell: bash
+        run: |
+          exe="$RUNNER_TEMP/edt"; [ "$RUNNER_OS" = Windows ] && exe="$exe.exe"
+          py=python3; command -v python3 >/dev/null || py=python
+          go build -o "$exe" ./cmd/edt
+          EDT_BINARY="$exe" "$py" tests/smoke.py
 
-  # The Python a macOS launcher really gets: Apple's /usr/bin/python3 (3.9 from the command line tools), with the
-  # bare PATH that Finder and the Dock give an app.
-  macos-system-python:
-    name: ${{ matrix.os }} · Apple's own Python, installed launcher
+  window:
+    name: ${{ matrix.os }} · own window build
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-15-intel]
+        os: [ubuntu-22.04, macos-latest]
     steps:
       - uses: actions/checkout@v4
-      - name: Unit tests with /usr/bin/python3
-        run: /usr/bin/python3 --version && /usr/bin/python3 -m unittest discover -s tests
-      - name: Smoke test with a bare PATH
-        run: env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin /usr/bin/python3 tests/smoke.py
-      - name: Install and start the app's own launcher
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+      - name: Build with the window
+        shell: bash
         run: |
-          PATH=/usr/bin:/bin:/usr/sbin:/sbin ./install.sh --no-open
+          tags=window,production
+          [ "$RUNNER_OS" = Linux ] && tags="$tags,gtk3"
+          go vet -tags "$tags" ./cmd/edt
+          go build -tags "$tags" -o "$RUNNER_TEMP/edt" ./cmd/edt && "$RUNNER_TEMP/edt" --version
+          GOOS=windows go build -tags window,production -o "$RUNNER_TEMP/edt.exe" ./cmd/edt
+
+  install-unix:
+    name: ${{ matrix.os }} · installer
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, target: linux-amd64, archive: ervin-dev-tools_linux_amd64.tar.gz }
+          - { os: macos-latest, target: darwin-arm64, archive: ervin-dev-tools_macos_arm64.zip }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev desktop-file-utils
+      - run: sh -n install.sh
+      - name: Pack, then install through the download path (local web server, checksum checked)
+        run: |
+          tools/package.sh ${{ matrix.target }} 0.0.0-ci
+          (cd dist && shasum -a 256 * >SHA256SUMS && python3 -m http.server 47977 --bind 127.0.0.1 >/dev/null 2>&1 &)
+          sleep 2
+          EDT_DOWNLOAD_URL=http://127.0.0.1:47977 sh install.sh --no-open
+          ~/.local/bin/edt --version | grep 0.0.0-ci
+          ~/.local/bin/ervin-dev-tools --version
+      - if: runner.os == 'Linux'
+        run: desktop-file-validate ~/.local/share/applications/ervin-dev-tools.desktop
+      - if: runner.os == 'macOS'
+        run: |
           APP="$HOME/Applications/Ervin Dev Tools.app"
           plutil -lint "$APP/Contents/Info.plist"
-          env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin "$APP/Contents/MacOS/ervin-dev-tools" --version
-          grep "ervin-dev-tools" "$HOME/Library/Logs/ervin-dev-tools.log"
-          "$HOME/.local/bin/edt" --version
-          ./install.sh --remove
-
-  install-linux:
-    name: Linux · installer
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: bash -n install.sh
-      - run: ./install.sh --no-open && ~/.local/bin/edt --version && ~/.local/bin/ervin-dev-tools --version
-      - run: desktop-file-validate ~/.local/share/applications/ervin-dev-tools.desktop || true
-      - run: ./install.sh --remove && test ! -e ~/.local/bin/edt
+          codesign --verify --verbose "$APP"
+      - name: A changed checksum installs nothing
+        run: |
+          awk '{print "0000000000000000000000000000000000000000000000000000000000000000  " $2}' dist/SHA256SUMS >dist/sums && mv dist/sums dist/SHA256SUMS
+          if EDT_DOWNLOAD_URL=http://127.0.0.1:47977 sh install.sh --no-open; then exit 1; fi
+      - run: sh install.sh --remove && test ! -e ~/.local/bin/edt
 
   install-windows:
     name: Windows · installer
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-go@v5
         with:
-          python-version: "3.13"
-      - name: Install, run the edt command, remove
+          go-version-file: go.mod
+      - name: Pack (as the release does)
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/pkg/ervin-dev-tools"
+          d="$RUNNER_TEMP/pkg/ervin-dev-tools"
+          go build -tags window,production -ldflags "-X github.com/ahmedturbe/ervin-dev-tools/internal/api.Version=0.0.0-ci" -o "$d/edt.exe" ./cmd/edt
+          go build -tags window,production -ldflags "-H=windowsgui -X github.com/ahmedturbe/ervin-dev-tools/internal/api.Version=0.0.0-ci" -o "$d/edtw.exe" ./cmd/edt
+          cp install.ps1 install.cmd assets/icon.ico "$d/"
+          mkdir -p dist && (cd "$RUNNER_TEMP/pkg" && python -m zipfile -c "$GITHUB_WORKSPACE/dist/ervin-dev-tools_windows_amd64.zip" ervin-dev-tools)
+      - name: Install from the unpacked zip, run the edt command, remove
         shell: pwsh
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -NoOpen
-          & "$env:LOCALAPPDATA\ervin-dev-tools\bin\edt.cmd" --version
+          powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\pkg\ervin-dev-tools\install.ps1" -NoOpen
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          $edt = "$env:LOCALAPPDATA\ervin-dev-tools\app\edt.exe"
+          $v = & $edt --version
+          if ($v -notmatch '0.0.0-ci') { Write-Host "version: $v"; exit 1 }
           if (-not (Test-Path ([Environment]::GetFolderPath('Programs') + '\Ervin Dev Tools.lnk'))) { exit 1 }
           powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Remove
+          if (Test-Path $edt) { exit 1 }
+      - name: Install through the download path (local web server, checksum checked)
+        shell: pwsh
+        run: |
+          (Get-FileHash dist\ervin-dev-tools_windows_amd64.zip -Algorithm SHA256).Hash.ToLower() + '  ervin-dev-tools_windows_amd64.zip' | Set-Content -Encoding ASCII dist\SHA256SUMS
+          $server = Start-Process python -ArgumentList '-m', 'http.server', '47977', '--bind', '127.0.0.1', '--directory', 'dist' -PassThru -WindowStyle Hidden
+          Start-Sleep 2
+          $env:EDT_DOWNLOAD_URL = 'http://127.0.0.1:47977'
+          Get-Content -Raw install.ps1 | Invoke-Expression
+          $v = & "$env:LOCALAPPDATA\ervin-dev-tools\app\edt.exe" --version
+          Stop-Process $server
+          if ($v -notmatch '0.0.0-ci') { Write-Host "version: $v"; exit 1 }

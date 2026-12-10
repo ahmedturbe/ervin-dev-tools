@@ -66,6 +66,11 @@ func runWindow(url string, quit <-chan struct{}) error {
 		own = window
 		ownLock.Unlock()
 		go func() { <-quit; app.Quit() }()
+		// macOS: a click on the Dock icon of the running app shows the window again.
+		app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(*application.ApplicationEvent) {
+			window.Show()
+			window.Focus()
+		})
 	}
 	return app.Run()
 }

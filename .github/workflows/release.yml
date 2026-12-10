@@ -1,0 +1,85 @@
+name: Release
+
+# A tag v* builds every archive on its own system, writes SHA256SUMS and publishes the release.
+# Run by hand (Actions → Release → Run workflow) it builds everything and keeps the archives as the run's artifacts,
+# without publishing: a dry run before tagging.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    # Linux on Arm needs GitHub's Arm runners; without them the release still has the headless Arm build.
+    continue-on-error: ${{ matrix.optional }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 22.04: a binary linked there runs on every newer glibc (Ubuntu 22.04+, Debian 12+, Fedora 36+).
+          - { target: linux-amd64, os: ubuntu-22.04, optional: false }
+          - { target: linux-arm64, os: ubuntu-22.04-arm, optional: true }
+          - { target: cross, os: ubuntu-22.04, optional: false }
+          - { target: darwin-arm64, os: macos-latest, optional: false }
+          - { target: darwin-amd64, os: macos-15-intel, optional: false }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build libraries for the own window
+        if: startsWith(matrix.target, 'linux-')
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+      - name: Version
+        shell: bash
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then v="${GITHUB_REF_NAME#v}"; else v="0.0.0-dev+${GITHUB_SHA::7}"; fi
+          echo "VERSION=$v" >>"$GITHUB_ENV"
+      - name: Build and pack
+        run: tools/package.sh ${{ matrix.target }} "$VERSION"
+      - name: Check a built binary
+        if: matrix.target != 'cross'
+        shell: bash
+        run: |
+          tmp="$(mktemp -d)"
+          case "${{ matrix.target }}" in
+            linux-*) tar -C "$tmp" -xzf dist/ervin-dev-tools_linux_*.tar.gz && "$tmp/ervin-dev-tools/edt" --version ;;
+            darwin-*) ditto -x -k dist/*.zip "$tmp" && "$tmp/ervin-dev-tools/Ervin Dev Tools.app/Contents/MacOS/edt" --version \
+                        && codesign --verify --verbose "$tmp/ervin-dev-tools/Ervin Dev Tools.app" ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums and installers
+        run: |
+          cp install.sh install.ps1 dist/
+          cd dist && sha256sum * >SHA256SUMS && cat SHA256SUMS
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="docs/releases/${GITHUB_REF_NAME}.md"
+          [ -f "$notes" ] || notes=docs/releases/template.md
+          gh release create "$GITHUB_REF_NAME" dist/* --title "Ervin Dev Tools ${GITHUB_REF_NAME}" --notes-file "$notes"
