@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 
 	"github.com/ahmedturbe/ervin-dev-tools/internal/api"
 	"github.com/ahmedturbe/ervin-dev-tools/internal/compose"
@@ -177,12 +178,14 @@ func pyRepr(value any) string {
 func taskRisk(t task) string { return Risk(t.Name, commandText(t.Command), t.Recipe) }
 
 // serves: a script that starts the app's own servers (`composer dev`), which a stack already runs.
+var viteServes = regexp.MustCompile(`^\s*vite(\s+(dev|serve)\b.*)?\s*$`)
+
 var serves = regexp.MustCompile(`artisan (serve|dev)\b|\bconcurrently\b|\bmultiplex\b`)
 
 // containerFor finds the service of the project's stacks that has the folder as its code (a bind mount), the folder
 // it sees it at, and whether it runs; "" when the folder's PHP runs on this computer. A service that publishes a
 // port (the app itself, not its queue worker) comes first.
-func containerFor(p *project.Project, folder string) (dir, service, target string, running bool) {
+func containerFor(p *project.Project, folder string, node bool) (dir, service, target string, running bool) {
 	if !compose.GetEngine(false).OK {
 		return
 	}
@@ -202,7 +205,9 @@ func containerFor(p *project.Project, folder string) (dir, service, target strin
 				volume, _ := item.(map[string]any)
 				source, _ := volume["source"].(string)
 				mount, _ := volume["target"].(string)
-				if volume["type"] != "bind" || source == "" || filepath.Clean(source) != filepath.Clean(folder) {
+				image, _ := entry["image"].(string)
+				if volume["type"] != "bind" || source == "" || filepath.Clean(source) != filepath.Clean(folder) ||
+					strings.HasPrefix(image, "node:") != node { // npm runs where Node is, composer where PHP is
 					continue
 				}
 				ports, _ := entry["ports"].([]any)
@@ -223,6 +228,16 @@ func containerFor(p *project.Project, folder string) (dir, service, target strin
 func taskArgv(group taskGroup, t task, p *project.Project) ([]string, string, error) {
 	switch group.Kind {
 	case "node":
+		if dir, service, target, running := containerFor(p, group.Dir, true); service != "" {
+			if t.Name == "dev" || viteServes.MatchString(commandText(t.Command)) {
+				return nil, "", api.Fail("“%s” runs in the %s container already (Containers page shows it and its log).", t.Name, service)
+			}
+			how := []string{"run", "--rm", "--no-deps", "-T", "-w", target, service}
+			if running {
+				how = []string{"exec", "-T", "-w", target, service}
+			}
+			return compose.Argv(append(how, "npm", "run", t.Name)...), dir, nil
+		}
 		tool := plat.Which(group.Tool)
 		if tool == "" && group.Tool != "npm" {
 			tool = plat.Which("npm")
@@ -232,7 +247,7 @@ func taskArgv(group taskGroup, t task, p *project.Project) ([]string, string, er
 		}
 		return []string{tool, "run", t.Name}, group.Dir, nil
 	case "composer":
-		if dir, service, target, running := containerFor(p, group.Dir); service != "" {
+		if dir, service, target, running := containerFor(p, group.Dir, false); service != "" {
 			// The app runs in the stack: its scripts too, with the container's PHP and the stack's database.
 			if serves.MatchString(commandText(t.Command)) {
 				return nil, "", api.Fail("“%s” starts the app's servers, and in this project the stack runs them: the app, "+

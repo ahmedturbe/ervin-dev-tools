@@ -62,6 +62,7 @@
       port: type === 'expo' ? meta.port : freePort(spec, meta.port) });
     if (type === 'expo' && spec.phone.target === 'none') spec.phone.target = 'android';
     if (type === 'laravel' && spec.database.type === 'none') spec.database = { type: 'postgres', version: '17' };
+    if (type === 'laravel') spec.vite = true;
     changed(ctx, true);
   }
 
@@ -94,7 +95,9 @@
     clear(el,
       !info.engine.ok ? h('div', { class: 'note warn' }, `No container engine answers: ${info.engine.detail} `,
         h('a', { href: '#', onclick: (e) => { e.preventDefault(); DP.go('docker'); } }, 'Open the Docker page')) : null,
-      info.has_compose ? h('div', { class: 'note' }, 'This folder already has a Compose stack. The setup only adds what is missing and never overwrites a file; a stack it makes goes to its own folder.') : null,
+      info.has_compose ? h('div', { class: 'note' }, 'This folder already has a Compose stack. The setup only adds what is missing and never overwrites a file; a stack it makes goes to its own folder.',
+        h('div', { style: { marginTop: '6px' } }, check('Write the stack\'s files again', !!spec.rewrite, (v) => { spec.rewrite = v; changed(ctx); },
+          'compose.yaml and the Dockerfiles this setup made get the form below; the old ones stay as .bak, infra/.env keeps the passwords'))) : null,
       (info.suggestion.found || []).length ? card(h('div', { class: 'row grow' }, h('h2', null, 'Read from the project'),
         h('span', { class: 'muted small' }, 'the form below starts from this; change anything')),
         h('ul', { style: { margin: 0, paddingLeft: '20px' } }, info.suggestion.found.map((note) => h('li', { style: { padding: '2px 0' } }, note)))) : null,
@@ -109,7 +112,8 @@
           : h('div', { class: 'empty' }, 'No apps yet: add the ones this project has, e.g. a Laravel API and a React Native app.'),
         laravel ? h('div', { class: 'row', style: { marginTop: '10px', gap: '18px' } },
           check('Queue worker', spec.queue, (v) => { spec.queue = v; changed(ctx); }, 'php artisan queue:work'),
-          check('Scheduler', spec.scheduler, (v) => { spec.scheduler = v; changed(ctx); }, 'php artisan schedule:work')) : null),
+          check('Scheduler', spec.scheduler, (v) => { spec.scheduler = v; changed(ctx); }, 'php artisan schedule:work'),
+          check('Vite', !!spec.vite, (v) => { spec.vite = v; changed(ctx); }, 'npm run dev in a Node container')) : null),
 
       card('Database and services', h('div', { class: 'stack' },
         h('div', { style: S.grid },
@@ -145,7 +149,8 @@
       const body = h('pre', { style: { ...S.pre, display: 'none' } }, f.content);
       const toggle = h('a', { href: '#', class: 'mono', onclick: (e) => { e.preventDefault(); body.style.display = body.style.display === 'none' ? 'block' : 'none'; } }, f.path);
       return h('div', { style: { padding: '4px 0' } }, h('div', { class: 'row' }, toggle,
-        f.exists ? h('span', { class: 'tag', title: 'Already there: kept as it is' }, 'kept') : h('span', { class: 'tag green' }, 'new')), body);
+        f.replace ? h('span', { class: 'tag amber', title: 'Written again; the old one is kept as .bak' }, 'rewritten')
+          : f.exists ? h('span', { class: 'tag', title: 'Already there: kept as it is' }, 'kept') : h('span', { class: 'tag green' }, 'new')), body);
     };
     clear(previewEl,
       preview.warnings.map((w) => h('div', { class: 'note warn', style: { marginBottom: '8px' } }, w)),

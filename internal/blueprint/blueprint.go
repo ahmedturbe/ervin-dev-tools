@@ -266,6 +266,7 @@ func Suggest(root string) *omap.Map {
 	return omap.New("name", Slug(filepath.Base(filepath.Clean(root))), "infra", "infra", "apps", list, "database", database,
 		"extras", omap.New("redis", redis, "mailpit", mailpit, "minio", false),
 		"phone", omap.New("target", target, "app_id", adopted.appID), "queue", adopted.queue, "scheduler", adopted.scheduler,
+		"vite", adopted.vite,
 		"found", adopted.notes, "copy_from", copyFrom)
 }
 
@@ -313,6 +314,8 @@ type Spec struct {
 	Extras    map[string]bool `json:"extras"`
 	Phone     Phone           `json:"phone"`
 	Queue     bool            `json:"queue"`
+	Vite      bool            `json:"vite"`    // Laravel's Vite dev server in its own container
+	Rewrite   bool            `json:"rewrite"` // the stack's files made by an earlier setup are written again
 	Scheduler bool            `json:"scheduler"`
 }
 
@@ -525,6 +528,8 @@ func Validate(raw any, root string) (Spec, error) {
 	}
 	laravel := slices.ContainsFunc(spec.Apps, func(a App) bool { return a.Type == "laravel" })
 	spec.Queue = truthy(form["queue"]) && laravel
+	spec.Vite = truthy(form["vite"]) && laravel
+	spec.Rewrite = truthy(form["rewrite"])
 	spec.Scheduler = truthy(form["scheduler"]) && laravel
 	return spec, nil
 }
@@ -675,6 +680,7 @@ type File struct {
 	Content string `json:"content"`
 	Secret  bool   `json:"secret,omitempty"`
 	Exists  bool   `json:"exists"`
+	Replace bool   `json:"replace,omitempty"` // written again; the old one is kept next to it as .bak
 	Rel     string `json:"rel"`
 }
 
@@ -714,6 +720,7 @@ type Result struct {
 	Warnings []string `json:"warnings"`
 	Phone    Phone    `json:"phone"`
 	Source   *Source  `json:"source,omitempty"` // a database an existing app uses now, when its data is not copied
+	Tables   []string `json:"tables,omitempty"` // docker compose …: prints how many tables the stack's database has
 }
 
 func healthCheck(test []any) *omap.Map {
@@ -757,6 +764,7 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 
 	// The database
 	testSteps := []Step{}           // the tests' own databases, made once the stack runs
+	viteApps := 0                   // Laravel apps with Vite so far: each gets its own port from 5173
 	var copyFrom, notCopied *Source // the database an existing app uses now; the same when its data is not copied
 	db := spec.Database
 	dbService, dbEnv, dbURL := "", &omap.Map{}, ""
@@ -841,6 +849,7 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 		}
 	}
 	hasExpo := slices.ContainsFunc(spec.Apps, func(a App) bool { return a.Type == "expo" })
+	explained := map[int]bool{} // busy ports with a warning of their own
 	for _, app := range spec.Apps {
 		fromInfra := rel(app.Path, infraDir)
 		service := app.Service
@@ -866,7 +875,7 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 					"AWS_ACCESS_KEY_ID", "${MINIO_ROOT_USER}", "AWS_SECRET_ACCESS_KEY", "${MINIO_ROOT_PASSWORD}"))
 			}
 			appEnv := omap.New("HOME", "/tmp", "PHP_CLI_SERVER_WORKERS", "4")
-			volumes := list(fromInfra + ":/app")
+			mounts := list(fromInfra + ":/app")
 			var own map[string]string
 			if app.Mode == "existing" {
 				var ownFile string
@@ -882,9 +891,9 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 						appEnv.Set(key, value)
 					}
 				}
-				more, mounts := ownSettings(app, own, spec, dbService, fromInfra)
+				more, extra := ownSettings(app, own, spec, dbService, fromInfra)
 				warnings = append(warnings, more...)
-				volumes = append(volumes, mounts...)
+				mounts = append(mounts, extra...)
 				if dbService != "" && own["DB_DATABASE"] != "" && sameFamily(connectionKind(own["DB_CONNECTION"]), db.Type) {
 					if stackName := resolved(map[bool]string{true: "${POSTGRES_DB}", false: "${DB_NAME}"}[dbService == "postgres"], env); stackName != own["DB_DATABASE"] {
 						warnings = append(warnings, fmt.Sprintf("infra/.env names the stack's database %s, but the app's .env asks for %s: "+
@@ -903,7 +912,7 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 				}
 			}
 			base := omap.New("build", omap.New("context", "./docker/"+service), "image", fmt.Sprintf("%s-%s:dev", name, service)).Update(user).
-				Update(omap.New("working_dir", "/app", "volumes", volumes, "environment", appEnv))
+				Update(omap.New("working_dir", "/app", "volumes", mounts, "environment", appEnv))
 			// PHP's own server with Laravel's router, which is what `artisan serve` runs; called directly because
 			// `artisan serve` hides the settings above from it and the app would read only backend/.env.
 			main := base.Clone().Update(omap.New("restart", "unless-stopped",
@@ -921,6 +930,35 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 			if spec.Scheduler {
 				services.Set(service+"-scheduler", base.Clone().Update(omap.New("restart", "unless-stopped", "command", "php artisan schedule:work", "depends_on", started)))
 			}
+			viteService, viteInstall := "", false
+			if spec.Vite && (app.Mode == "new" || usesVite(app.Path)) {
+				viteService = service + "-vite"
+				vitePort := 5173 + viteApps
+				viteApps++
+				viteVolumes := list(fromInfra + ":/app")
+				// node_modules from this computer has Linux builds of esbuild and the rest only on Linux: elsewhere the
+				// container keeps its own in a volume.
+				viteInstall = app.Mode == "new" || !isDir(filepath.Join(app.Path, "node_modules")) || !plat.Linux
+				if !plat.Linux {
+					viteVolumes = append(viteVolumes, viteService+"_node_modules:/app/node_modules")
+					volumes.Set(viteService+"_node_modules", &omap.Map{})
+				}
+				// LARAVEL_SAIL: laravel-vite-plugin then listens on 0.0.0.0 and writes http://localhost:PORT to
+				// public/hot, which the browser on this computer reaches. init: the plugin removes public/hot on exit.
+				services.Set(viteService, omap.New("image", "node:"+nodeVersion(app.Path), "restart", "unless-stopped", "init", true).Update(user).
+					Update(omap.New("working_dir", "/app", "command", "npm run dev", "volumes", viteVolumes,
+						"environment", omap.New("HOME", "/tmp", "LARAVEL_SAIL", "1", "VITE_PORT", strconv.Itoa(vitePort)),
+						"ports", list(fmt.Sprintf("127.0.0.1:%d:%d", vitePort, vitePort)))))
+				if portInUse(vitePort) && !plat.Exists(filepath.Join(infraDir, "compose.yaml")) {
+					explained[vitePort] = true
+					warnings = append(warnings, fmt.Sprintf("Port %d is in use: if it is this project's own `npm run dev`, stop it first (Scripts page); "+
+						"from now on the %s container runs Vite.", vitePort, viteService))
+				}
+			} else if app.Mode == "existing" {
+				warnings = append(warnings, staleHot(app)...)
+			}
+			install := Step{Title: "npm install in " + app.Folder + " (for Vite, in its container)",
+				Compose: []string{"run", "--rm", "--no-deps", viteService, "npm", "install"}}
 			build := Step{Title: fmt.Sprintf("Build the PHP %s image for %s", app.Version, app.Folder), Compose: []string{"build", service}}
 			if app.Mode == "new" {
 				pairs := [][2]string{}
@@ -934,6 +972,9 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 						EnvValues: &EnvValues{filepath.Join(app.Path, ".env"), pairs}})
 			} else if !isDir(filepath.Join(app.Path, "vendor")) {
 				steps = append(steps, build, Step{Title: "composer install in " + app.Folder, Compose: []string{"run", "--rm", "--no-deps", service, "composer", "install"}})
+			}
+			if viteInstall {
+				steps = append(steps, install)
 			}
 		case "nextjs", "node":
 			appEnv := omap.New("HOME", "/tmp", "PORT", strconv.Itoa(app.Port))
@@ -1026,11 +1067,11 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 		files = append(files, File{Path: filepath.Join(infraDir, ".env"), Content: envText.String(), Secret: true},
 			File{Path: filepath.Join(infraDir, ".env.example"), Content: example.String()},
 			File{Path: filepath.Join(infraDir, ".gitignore"), Content: ".env\n"})
-		steps = append(steps, Step{Title: "Start the stack (docker compose up)", Compose: []string{"up", "-d", "--build", "--wait"}})
+		steps = append(steps, Step{Title: "Start the stack (docker compose up)", Compose: []string{"up", "-d", "--build", "--wait", "--remove-orphans"}})
 		switch {
 		case dbService == "":
 		case !db.Copy:
-			if copyFrom != nil && sameFamily(copyFrom.Kind, db.Type) {
+			if copyFrom != nil && sameFamily(copyFrom.Kind, db.Type) && (copyFrom.Container != "" || portInUse(copyFrom.Port)) {
 				notCopied = copyFrom
 			}
 		case copyFrom == nil:
@@ -1121,9 +1162,13 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 	for i := range files {
 		files[i].Exists = plat.Exists(files[i].Path)
 		files[i].Rel = rel(files[i].Path, root)
+		// The stack's own files (compose.yaml, the Dockerfiles), when this setup made them: .env keeps the
+		// passwords and .edt.json may have the user's own changes, so those stay.
+		files[i].Replace = spec.Rewrite && files[i].Exists && strings.HasPrefix(files[i].Path, infraDir+string(filepath.Separator)) &&
+			madeHere(files[i].Path)
 	}
 	for _, file := range files {
-		if file.Exists && file.Rel == rel(composeFile, root) {
+		if file.Exists && !file.Replace && file.Rel == rel(composeFile, root) {
 			warnings = append(warnings, file.Rel+" already exists and is kept as it is: the stack in it is used, not the one above.")
 		}
 	}
@@ -1145,7 +1190,7 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 		}
 	}
 	taken := []int{}
-	keptStack := plat.Exists(composeFile) // its own ports run, not the ones above
+	keptStack := plat.Exists(composeFile) && !spec.Rewrite // its own ports run, not the ones above
 	for _, key := range services.Keys() {
 		if keptStack {
 			break
@@ -1156,7 +1201,7 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 		for _, port := range portList {
 			parts := strings.Split(fmt.Sprint(port), ":")
 			number, _ := strconv.Atoi(parts[len(parts)-2])
-			if !ownRunning[number] && portInUse(number) && !slices.Contains(taken, number) {
+			if !ownRunning[number] && portInUse(number) && !slices.Contains(taken, number) && !explained[number] {
 				taken = append(taken, number)
 			}
 		}
@@ -1173,7 +1218,12 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 	if len(steps) > 0 && !engine.OK && slices.ContainsFunc(steps, func(s Step) bool { return s.Compose != nil }) {
 		warnings = append(warnings, "No container engine answers: "+engine.Detail)
 	}
-	return Result{Spec: spec, Root: root, InfraDir: infraDir, Files: files, Steps: steps, Warnings: warnings, Phone: spec.Phone, Source: notCopied}
+	var tables []string // how the run asks whether the stack's database has tables
+	if dbService != "" {
+		tables = copyStep(Source{Kind: map[bool]string{true: "postgres", false: "mysql"}[dbService == "postgres"]}, db, dbService).Tables
+	}
+	return Result{Spec: spec, Root: root, InfraDir: infraDir, Files: files, Steps: steps, Warnings: warnings, Phone: spec.Phone,
+		Source: notCopied, Tables: tables}
 }
 
 func stateList(states map[string]compose.State) []compose.State {
@@ -1198,6 +1248,12 @@ func orText(values ...string) string {
 	return ""
 }
 
+// madeHere: a file this setup wrote (its first line says so), so writing it again loses nothing of the user's.
+func madeHere(path string) bool {
+	first, _, _ := strings.Cut(detect.ReadText(path), "\n")
+	return strings.Contains(first, "made by Ervin Dev Tools") || strings.HasPrefix(first, "# PHP ") && strings.Contains(first, "for Laravel")
+}
+
 // Plan checks a form and makes its files and steps.
 func Plan(raw any, root string) (Result, error) {
 	spec, err := Validate(raw, root)
@@ -1218,7 +1274,7 @@ func Public(result Result) map[string]any {
 		if file.Secret {
 			content = passwordLine.ReplaceAllString(content, "${1}=••••••••")
 		}
-		files = append(files, map[string]any{"path": file.Rel, "content": content, "exists": file.Exists})
+		files = append(files, map[string]any{"path": file.Rel, "content": content, "exists": file.Exists, "replace": file.Replace})
 	}
 	steps := []map[string]any{}
 	for _, step := range result.Steps {
@@ -1270,7 +1326,11 @@ func say(text string) { fmt.Fprintln(out, text) }
 
 func writeFiles(result Result) error {
 	for _, file := range result.Files {
-		if plat.Exists(file.Path) {
+		if file.Replace {
+			if err := os.Rename(file.Path, file.Path+".bak"); err != nil {
+				return err
+			}
+		} else if plat.Exists(file.Path) {
 			say("  = " + file.Rel + " (already there, kept)")
 			continue
 		}
@@ -1292,7 +1352,11 @@ func writeFiles(result Result) error {
 		if err != nil {
 			return err
 		}
-		say("  + " + file.Rel)
+		if file.Replace {
+			say("  ~ " + file.Rel + " (written again; the old one is " + file.Rel + ".bak)")
+		} else {
+			say("  + " + file.Rel)
+		}
 	}
 	for _, app := range result.Spec.Apps {
 		if apps[app.Type].Runs == "container" {

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/ahmedturbe/ervin-dev-tools/internal/detect"
+	"github.com/ahmedturbe/ervin-dev-tools/internal/plat"
 )
 
 // suggestion is Suggest's answer as the page gets it.
@@ -338,5 +339,77 @@ func TestSetEnvValuesFillsLaravelsEnv(t *testing.T) {
 	}
 	if again, _ := SetEnvValues(path, [][2]string{{"DB_HOST", "postgres"}}); again != 0 {
 		t.Error("a second run changes nothing")
+	}
+}
+
+func TestViteRunsInItsOwnContainer(t *testing.T) {
+	root := quiet(t)
+	write(t, root, "composer.json", `{"require": {"laravel/framework": "^13.0"}}`)
+	write(t, root, ".env", "DB_CONNECTION=sqlite\n")
+	write(t, root, "package.json", `{"devDependencies": {"vite": "^8.0.0", "laravel-vite-plugin": "^3.1"}, "engines": {"node": ">=24"}}`)
+	write(t, root, "node_modules/vite/package.json", `{}`)
+	s := suggestion(t, root)
+	if s["vite"] != true {
+		t.Fatalf("vite %v", s["vite"])
+	}
+	result := mustPlan(t, s, root)
+	compose := filesOf(result)["infra/compose.yaml"].Content
+	for _, words := range []string{"laravel-vite:", `image: "node:24"`, "init: true", "LARAVEL_SAIL: \"1\"", `VITE_PORT: "5173"`,
+		`"127.0.0.1:5173:5173"`, `command: "npm run dev"`} {
+		if !strings.Contains(compose, words) {
+			t.Errorf("compose.yaml lacks %s:\n%s", words, compose)
+		}
+	}
+	installs := slices.ContainsFunc(commandsOf(result), func(c string) bool { return strings.Contains(c, "laravel-vite npm install") })
+	if installs != !plat.Linux { // on Linux the computer's node_modules works in the container
+		t.Errorf("npm install %v: %v", installs, commandsOf(result))
+	}
+
+	// Without Vite, a public/hot that points nowhere is named.
+	s["vite"] = false
+	write(t, root, "public/hot", "http://127.0.0.1:5173")
+	if result := mustPlan(t, s, root); !slices.ContainsFunc(result.Warnings, func(w string) bool { return strings.Contains(w, "public/hot") }) {
+		t.Errorf("warnings %v", result.Warnings)
+	}
+}
+
+func TestNodeVersionFromTheApp(t *testing.T) {
+	root := t.TempDir()
+	if v := nodeVersion(root); v != "22" {
+		t.Errorf("nothing said: %s", v)
+	}
+	write(t, root, ".nvmrc", "v20.19.0\n")
+	if v := nodeVersion(root); v != "20" {
+		t.Errorf(".nvmrc: %s", v)
+	}
+}
+
+func TestTheStacksOwnFilesCanBeWrittenAgain(t *testing.T) {
+	root := quiet(t)
+	write(t, root, "composer.json", `{"require": {"laravel/framework": "^13.0"}}`)
+	write(t, root, ".env", "DB_CONNECTION=sqlite\n")
+	write(t, root, "infra/compose.yaml", "# old: the local stack, made by Ervin Dev Tools' project setup.\nservices: {}\n")
+	write(t, root, "infra/.env", "UID=1000\n")
+	s := suggestion(t, root)
+	s["rewrite"] = true
+	result := mustPlan(t, s, root)
+	files := filesOf(result)
+	if !files["infra/compose.yaml"].Replace || files["infra/.env"].Replace || files[".edt.json"].Replace {
+		t.Errorf("only the stack's own files are written again: %+v", files)
+	}
+	if err := writeFiles(result); err != nil {
+		t.Fatal(err)
+	}
+	if old := detect.ReadText(filepath.Join(root, "infra", "compose.yaml.bak")); !strings.Contains(old, "services: {}") {
+		t.Errorf("the old file is kept as .bak: %q", old)
+	}
+	if text := detect.ReadText(filepath.Join(root, "infra", "compose.yaml")); !strings.Contains(text, "laravel:") {
+		t.Errorf("compose.yaml:\n%s", text)
+	}
+
+	// A compose.yaml someone wrote by hand is never written again.
+	write(t, root, "infra/compose.yaml", "services: {}\n")
+	if mustPlan(t, s, root).Files[1].Replace {
+		t.Error("a hand-written compose.yaml was to be replaced")
 	}
 }

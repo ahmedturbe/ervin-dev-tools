@@ -213,8 +213,15 @@ For a folder with code, the form starts from what the apps' own files say, and t
   the tests at the development database, so only the settings above are there. A test database that `phpunit.xml`
   names on the same server (MySQL for FULLTEXT search, say) is made in the stack; Laravel's default, SQLite in
   memory, needs nothing. A new Laravel app gets the stack's settings in its own `.env` for the same reason.
-- **Scripts** from `composer.json` run in the app's container (Scripts page), so they use the stack's PHP and
-  database. `composer dev` is not needed there: the stack runs the app and its queue worker.
+- **Vite** runs in a Node container of its own (the Node version from `.nvmrc` or `engines`), the way Laravel Sail
+  runs it: `public/hot` points the pages to `localhost:5173`, and CSS and JS change live without Node on the
+  computer. A `public/hot` left by a Vite that no longer runs is named on the page.
+- **Scripts** from `composer.json` run in the app's container, and those from `package.json` in the Vite container
+  (Scripts page), so they use the stack's PHP, Node and database. `composer dev` and `npm run dev` are not needed
+  there: the stack runs the app, its queue worker and Vite.
+- **Writing the stack's files again:** for a stack made by an earlier version, tick it on the page.
+  `compose.yaml` and the Dockerfiles get the new form, and the old ones stay as `.bak`. `infra/.env` keeps the
+  passwords.
 
 ## Phones and emulators without Android Studio
 

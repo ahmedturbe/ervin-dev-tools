@@ -637,6 +637,7 @@ type adoption struct {
 	source                           *Source // a database on this computer whose data can be copied in
 	env                              bool    // an existing Laravel app's .env was read
 	redis, mailpit, queue, scheduler bool
+	vite                             bool
 	appID                            string
 	notes                            []string // what was read, and from where: the page shows it above the form
 	used                             map[int]bool
@@ -781,6 +782,9 @@ func (a *adoption) laravel(app *omap.Map, path, folder string) {
 		}
 	}
 	a.redis, a.mailpit, a.queue, a.scheduler = usesRedis(env), usesLocalMail(env), usesQueue(env), usesScheduler(path)
+	if a.vite = usesVite(path); a.vite {
+		a.note("Vite: its dev server runs in a container of its own (Node %s), so CSS and JS change live without Node on this computer.", nodeVersion(path))
+	}
 	if a.redis {
 		a.note("Redis: %s uses it for the cache, the queue or the sessions.", envPath(file))
 	}
@@ -835,6 +839,17 @@ func emptyDatabaseHint(result Result) string {
 	if result.Spec.Database.Type == "none" || slices.ContainsFunc(result.Steps, func(s Step) bool { return s.Copy != nil }) {
 		return ""
 	}
+	if len(result.Tables) > 0 { // a database with tables (from an earlier run, say) needs no hint
+		argv := compose.Argv(result.Tables...)
+		check := exec.Command(argv[0], argv[1:]...)
+		check.Dir = result.InfraDir
+		plat.HideWindow(check)
+		if answer, err := check.Output(); err == nil {
+			if n, err := strconv.Atoi(strings.TrimSpace(string(answer))); err == nil && n > 0 {
+				return ""
+			}
+		}
+	}
 	for _, app := range result.Spec.Apps {
 		if app.Type == "laravel" && app.Mode == "existing" {
 			hint := "The database in the container is empty, so the app's pages that read it fail for now."
@@ -846,4 +861,50 @@ func emptyDatabaseHint(result Result) string {
 		}
 	}
 	return ""
+}
+
+// Vite --------------------------------------------------------------------------------------------------------------
+
+// usesVite: the app's package.json runs Vite (Laravel's own front end since Laravel 9).
+func usesVite(folder string) bool {
+	pkg := detect.ReadJSON(filepath.Join(folder, "package.json"))
+	return object(pkg["devDependencies"])["vite"] != nil || object(pkg["dependencies"])["vite"] != nil
+}
+
+// nodeVersion is the Node major the app asks for in .nvmrc, .node-version or package.json's engines, from the ones
+// the form offers; the form's first when it says nothing.
+func nodeVersion(folder string) string {
+	wanted := strings.TrimSpace(orText(detect.ReadText(filepath.Join(folder, ".nvmrc")), detect.ReadText(filepath.Join(folder, ".node-version"))))
+	if wanted == "" {
+		wanted, _ = object(detect.ReadJSON(filepath.Join(folder, "package.json"))["engines"])["node"].(string)
+	}
+	if wanted == "" {
+		return firstVersion("node")
+	}
+	for _, version := range apps["node"].Versions {
+		if major, _, _ := strings.Cut(strings.TrimPrefix(wanted, "v"), "."); major == version {
+			return version
+		}
+	}
+	for _, version := range apps["node"].Versions {
+		if Allows(wanted, version) {
+			return version
+		}
+	}
+	return firstVersion("node")
+}
+
+// staleHot: public/hot sends the pages to a Vite dev server, and none answers on its port.
+func staleHot(app App) []string {
+	text := strings.TrimSpace(detect.ReadText(filepath.Join(app.Path, "public", "hot")))
+	if text == "" {
+		return nil
+	}
+	if found := regexp.MustCompile(`:(\d+)/?$`).FindStringSubmatch(text); found != nil {
+		if port, _ := strconv.Atoi(found[1]); portInUse(port) {
+			return nil
+		}
+	}
+	return []string{fmt.Sprintf("public/hot sends the pages to Vite at %s, which doesn't answer: the pages will miss their CSS and JS. "+
+		"Tick Vite, run `npm run dev`, or delete public/hot to use the built files.", text)}
 }
