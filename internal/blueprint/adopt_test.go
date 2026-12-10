@@ -163,7 +163,7 @@ func TestSQLiteStaysInTheProject(t *testing.T) {
 		t.Errorf("compose.yaml:\n%s", compose)
 	}
 
-	write(t, root, ".env", "DB_CONNECTION=sqlite\nDB_DATABASE=/somewhere/else.sqlite\n")
+	write(t, root, ".env", "DB_CONNECTION=sqlite\nDB_DATABASE="+filepath.Join(filepath.Dir(root), "else.sqlite")+"\n") // a full path on every system
 	if result := mustPlan(t, s, root); !slices.ContainsFunc(result.Warnings, func(w string) bool { return strings.Contains(w, "outside") }) {
 		t.Errorf("warnings %v", result.Warnings)
 	}
