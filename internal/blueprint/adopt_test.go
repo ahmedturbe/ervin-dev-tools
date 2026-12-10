@@ -413,3 +413,78 @@ func TestTheStacksOwnFilesCanBeWrittenAgain(t *testing.T) {
 		t.Error("a hand-written compose.yaml was to be replaced")
 	}
 }
+
+func TestAnExistingNodeAppIsReadFromItsOwnFiles(t *testing.T) {
+	root := quiet(t)
+	localServer(t, "", 5433)
+	write(t, root, "api/package.json", `{"dependencies": {"pg": "^8"}, "scripts": {"dev": "node --watch index.js"}}`)
+	write(t, root, "api/.nvmrc", "24\n")
+	write(t, root, "api/.env", "PORT=4100\nDATABASE_URL=\"postgresql://shop:s%40cret@127.0.0.1:5433/shopdb\"\nREDIS_URL=redis://localhost:6379\n")
+	write(t, root, "api/.env.test", "DATABASE_URL=postgresql://shop:secret@127.0.0.1:5433/shop_test\n")
+	s := suggestion(t, root)
+	app := s["apps"].([]any)[0].(map[string]any)
+	db := s["database"].(map[string]any)
+	if app["port"] != float64(4100) || app["version"] != "24" || db["type"] != "postgres" || db["port"] != float64(5432) || db["copy"] != true ||
+		s["extras"].(map[string]any)["redis"] != true {
+		t.Errorf("app %v database %v extras %v", app, db, s["extras"])
+	}
+	if from, _ := s["copy_from"].(string); !strings.Contains(from, "PostgreSQL on this computer (port 5433), database shopdb") {
+		t.Errorf("copy_from %q", from)
+	}
+	result := mustPlan(t, s, root)
+	files := filesOf(result)
+	compose := files["infra/compose.yaml"].Content
+	for _, words := range []string{`DATABASE_URL: "postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}"`,
+		`REDIS_URL: "redis://redis:6379"`, `image: "node:24"`, `"127.0.0.1:4100:4100"`, `command: "npm run dev"`} {
+		if !strings.Contains(compose, words) {
+			t.Errorf("compose.yaml lacks %s:\n%s", words, compose)
+		}
+	}
+	if !strings.Contains(files["infra/.env"].Content, "POSTGRES_DB=shopdb\n") {
+		t.Errorf("the stack's database takes the app's name:\n%s", files["infra/.env"].Content)
+	}
+	var copy *CopyStep
+	for _, step := range result.Steps {
+		if step.Copy != nil {
+			copy = step.Copy
+		}
+	}
+	if copy == nil || copy.Source.URLKey != "DATABASE_URL" || !strings.Contains(strings.Join(copy.Dump, " "), "pg_dump --no-owner --no-privileges --host 127.0.0.1 --port 5433 --username shop shopdb") {
+		t.Fatalf("copy %+v", copy)
+	}
+	if !slices.ContainsFunc(result.Warnings, func(w string) bool { return strings.Contains(w, "api/.env.test sets DATABASE_URL") }) {
+		t.Errorf("warnings %v", result.Warnings)
+	}
+}
+
+func TestAViteAppListensWhereTheComputerReachesIt(t *testing.T) {
+	root := quiet(t)
+	write(t, root, "package.json", `{"devDependencies": {"vite": "^8"}, "scripts": {"dev": "vite", "build": "vite build"}}`)
+	s := suggestion(t, root)
+	if db := s["database"].(map[string]any); db["type"] != "none" {
+		t.Errorf("an app that names no database gets none: %v", db)
+	}
+	if compose := filesOf(mustPlan(t, s, root))["infra/compose.yaml"].Content; !strings.Contains(compose, `command: "npm run dev -- --host 0.0.0.0 --port 4000 --strictPort"`) {
+		t.Errorf("compose.yaml:\n%s", compose)
+	}
+
+	// Next to an API with a database, the front end still gets no DATABASE_URL.
+	s["database"] = map[string]any{"type": "postgres", "version": "17", "port": float64(5432)}
+	if compose := filesOf(mustPlan(t, s, root))["infra/compose.yaml"].Content; strings.Contains(compose, "DATABASE_URL") || strings.Contains(compose, "depends_on") {
+		t.Errorf("compose.yaml:\n%s", compose)
+	}
+}
+
+func TestANextAppWithPrismaGetsItsDatabase(t *testing.T) {
+	root := quiet(t)
+	write(t, root, "web/package.json", `{"dependencies": {"next": "16", "@prisma/client": "6"}, "scripts": {"dev": "next dev -p 3005"}}`)
+	write(t, root, "web/.env.local", "DATABASE_URL=mysql://root:pw@db.example.com:3306/shop\n")
+	s := suggestion(t, root)
+	if app, db := s["apps"].([]any)[0].(map[string]any), s["database"].(map[string]any); app["port"] != float64(3005) || db["type"] != "mysql" || db["copy"] != nil {
+		t.Errorf("app %v database %v", app, db)
+	}
+	if compose := filesOf(mustPlan(t, s, root))["infra/compose.yaml"].Content; !strings.Contains(compose, `DATABASE_URL: "mysql://${DB_USER}:${DB_PASSWORD}@mysql:3306/${DB_NAME}"`) ||
+		!strings.Contains(compose, "--hostname 0.0.0.0 --port 3005") {
+		t.Errorf("compose.yaml:\n%s", compose)
+	}
+}

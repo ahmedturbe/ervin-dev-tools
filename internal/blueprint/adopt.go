@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -246,6 +247,7 @@ type Source struct {
 	User     string `json:"user"`
 	Version  string `json:"version,omitempty"` // the server's own, when it answers
 	EnvFile  string `json:"env_file"`          // its password is read from here when the copy runs, never kept
+	URLKey   string `json:"url_key,omitempty"` // the password is in this URL of EnvFile (DATABASE_URL), not in DB_PASSWORD
 	// A stopped container that publishes the port: the copy starts it, and stops it again afterwards.
 	Container string `json:"container,omitempty"`
 	Image     string `json:"image,omitempty"`
@@ -521,7 +523,8 @@ func runCopy(step CopyStep, infraDir string) int {
 		return 1
 	}
 	if tables > 0 {
-		say(fmt.Sprintf("  skipped: the %s database already has %d tables (copied by an earlier run?)", step.Target, tables))
+		say(fmt.Sprintf("  skipped: the %s database already has %d %s (copied by an earlier run?)", step.Target, tables,
+			map[bool]string{true: "table", false: "tables"}[tables == 1]))
 		return 0
 	}
 	env := detect.ParseEnv(detect.ReadText(step.Source.EnvFile))
@@ -547,7 +550,13 @@ func runCopy(step CopyStep, infraDir string) int {
 	loadArgv := compose.Argv(step.Load...)
 	say("$ " + strings.Join(dumpArgv, " ") + " | " + strings.Join(loadArgv, " "))
 	dump := exec.Command(dumpArgv[0], dumpArgv[1:]...)
-	dump.Env = append(os.Environ(), step.Password+"="+env["DB_PASSWORD"])
+	secret := env["DB_PASSWORD"]
+	if step.Source.URLKey != "" {
+		if parsed, err := url.Parse(strings.Trim(env[step.Source.URLKey], `"'`)); err == nil {
+			secret, _ = parsed.User.Password()
+		}
+	}
+	dump.Env = append(os.Environ(), step.Password+"="+secret)
 	dump.Stderr = out
 	load := exec.Command(loadArgv[0], loadArgv[1:]...)
 	load.Dir = infraDir
@@ -581,7 +590,11 @@ func runCopy(step CopyStep, infraDir string) int {
 		say(fmt.Sprintf("\n✗ Loading into the %s container failed (%v). Press Create again after a fix: the copy runs only while that database has no tables.", step.Target, orErr(loadErr, copyErr)))
 		return 1
 	}
-	say(fmt.Sprintf("  copied %.1f MB from %s", float64(copied)/1e6, step.Source.Title()))
+	size := fmt.Sprintf("%.1f MB", float64(copied)/1e6)
+	if copied < 1e6 {
+		size = fmt.Sprintf("%d kB", (copied+999)/1000)
+	}
+	say(fmt.Sprintf("  copied %s from %s", size, step.Source.Title()))
 	return 0
 }
 
@@ -684,7 +697,7 @@ func adopt(root string, found []*omap.Map) adoption {
 	for _, app := range found {
 		a.used[get(app, "port").(int)] = true
 	}
-	laravel := false
+	laravel, nodeApps := false, 0
 	for _, app := range found {
 		kind, folder := get(app, "type").(string), get(app, "folder").(string)
 		path, where := filepath.Join(root, folder), folder
@@ -701,6 +714,9 @@ func adopt(root string, found []*omap.Map) adoption {
 		case kind == "laravel" && !laravel:
 			laravel = true
 			a.laravel(app, path, folder)
+		case kind == "node" || kind == "nextjs":
+			nodeApps++
+			a.node(app, path, folder, where)
 		case kind == "expo" && !isExpo(path):
 			text := "Bare React Native (no Expo) in " + where + ": Metro and the phone work as usual"
 			if id := detect.GradleApplicationID(filepath.Join(path, "android")); id != "" {
@@ -710,7 +726,45 @@ func adopt(root string, found []*omap.Map) adoption {
 			a.note("%s.", text)
 		}
 	}
+	if !laravel && nodeApps > 0 && a.database == nil { // no app names a database
+		a.database = omap.New("type", "none")
+	}
 	return a
+}
+
+// useSource: the stack's database for a database an app uses on this computer, with the copy of its data when
+// that can be had. fromExample: the settings come from an example file, so there is nothing to copy.
+func (a *adoption) useSource(source *Source, envName string, fromExample bool) {
+	withContainer(source)
+	kind, version := databaseFor(*source)
+	wanted := databases[kind].Port
+	a.used[source.Port] = true // the app's own server keeps its port, running or not
+	port := a.freePort(wanted)
+	if made, ok := a.stack[kind]; ok { // the service is named after the database
+		port, wanted = made, made
+	}
+	a.database = omap.New("type", kind, "version", version, "port", port)
+	switch {
+	case fromExample:
+		a.note("The database settings come from %s, so there is nothing to copy: %s %s starts empty.", envName, databases[kind].Title, version)
+	case source.Container != "":
+		a.source = source
+		a.database.Set("copy", true)
+		a.note("%s uses %s: the stack gets %s %s, and Create starts that container, copies the data and stops it again.",
+			envName, source.Title(), databases[kind].Title, version)
+	case !portInUse(source.Port):
+		a.source = source
+		a.database.Set("copy", false)
+		a.note("%s uses %s, which doesn't answer now: the stack gets %s %s. Start it and tick Copy to bring its data along.",
+			envName, source.Title(), databases[kind].Title, version)
+	default:
+		a.source = source
+		a.database.Set("copy", true)
+		a.note("%s uses %s: the stack gets %s %s, and Create copies the data into it.", envName, source.Title(), databases[kind].Title, version)
+	}
+	if port != wanted {
+		a.note("Port %d is taken on this computer, so the stack's database is on %d.", wanted, port)
+	}
 }
 
 func (a *adoption) laravel(app *omap.Map, path, folder string) {
@@ -748,38 +802,7 @@ func (a *adoption) laravel(app *omap.Map, path, folder string) {
 				envPath(file), databases[kind].Title, orText(env["DB_HOST"], "no host"))
 			break
 		}
-		withContainer(source)
-		kind, version := databaseFor(*source)
-		wanted := databases[kind].Port
-		a.used[source.Port] = true // the app's own server keeps its port, running or not
-		port := a.freePort(wanted)
-		if made, ok := a.stack[kind]; ok { // the service is named after the database
-			port, wanted = made, made
-		}
-		a.database = omap.New("type", kind, "version", version, "port", port)
-		switch {
-		case file != ".env":
-			a.note("The database settings come from %s (there is no .env), so there is nothing to copy: %s %s starts empty.",
-				envPath(file), databases[kind].Title, version)
-		case source.Container != "":
-			a.source = source
-			a.database.Set("copy", true)
-			a.note("%s uses %s: the stack gets %s %s, and Create starts that container, copies the data and stops it again.",
-				envPath(file), source.Title(), databases[kind].Title, version)
-		case !portInUse(source.Port):
-			a.source = source
-			a.database.Set("copy", false)
-			a.note("%s uses %s, which doesn't answer now: the stack gets %s %s. Start it and tick Copy to bring its data along.",
-				envPath(file), source.Title(), databases[kind].Title, version)
-		default:
-			a.source = source
-			a.database.Set("copy", true)
-			a.note("%s uses %s: the stack gets %s %s, and Create copies the data into it.", envPath(file), source.Title(),
-				databases[kind].Title, version)
-		}
-		if port != wanted {
-			a.note("Port %d is taken on this computer, so the stack's database is on %d.", wanted, port)
-		}
+		a.useSource(source, envPath(file), file != ".env")
 	}
 	a.redis, a.mailpit, a.queue, a.scheduler = usesRedis(env), usesLocalMail(env), usesQueue(env), usesScheduler(path)
 	if a.vite = usesVite(path); a.vite {
@@ -907,4 +930,165 @@ func staleHot(app App) []string {
 	}
 	return []string{fmt.Sprintf("public/hot sends the pages to Vite at %s, which doesn't answer: the pages will miss their CSS and JS. "+
 		"Tick Vite, run `npm run dev`, or delete public/hot to use the built files.", text)}
+}
+
+// Node and Next.js apps ----------------------------------------------------------------------------------------------
+
+// nodeEnvFiles in the order Next.js and dotenv read them: the first that has a key wins.
+var nodeEnvFiles = []string{".env.development.local", ".env.local", ".env.development", ".env"}
+
+// ReadNodeEnv is a Node app's settings from its env files, and the file each one comes from.
+func ReadNodeEnv(folder string) (map[string]string, map[string]string) {
+	values, from := map[string]string{}, map[string]string{}
+	for _, name := range nodeEnvFiles {
+		path := filepath.Join(folder, name)
+		for key, value := range detect.ParseEnv(detect.ReadText(path)) {
+			if _, ok := values[key]; !ok {
+				values[key], from[key] = value, path
+			}
+		}
+	}
+	return values, from
+}
+
+var urlKinds = map[string]string{"postgres": "postgres", "postgresql": "postgres", "mysql": "mysql", "mysql2": "mysql",
+	"mariadb": "mariadb", "file": "sqlite", "sqlite": "sqlite"}
+
+// DatabaseURL is what a DATABASE_URL says: the kind of database, its host and port (0: the kind's own), name and user.
+type DatabaseURL struct {
+	Kind, Host, Database, User string
+	Port                       int
+}
+
+func parseDatabaseURL(raw string) (DatabaseURL, bool) {
+	parsed, err := url.Parse(strings.Trim(strings.TrimSpace(raw), `"'`))
+	if err != nil || urlKinds[parsed.Scheme] == "" {
+		return DatabaseURL{}, false
+	}
+	found := DatabaseURL{Kind: urlKinds[parsed.Scheme], Host: strings.ToLower(parsed.Hostname()), Database: strings.TrimPrefix(parsed.Path, "/"),
+		User: parsed.User.Username()}
+	found.Port, _ = strconv.Atoi(parsed.Port())
+	return found, true
+}
+
+// sourceFromURL is the database on this computer a DATABASE_URL points to; nil for SQLite or another computer.
+func sourceFromURL(raw, envFile string) *Source {
+	found, ok := parseDatabaseURL(raw)
+	if !ok || found.Kind == "sqlite" || !slices.Contains(localHosts, found.Host) || found.Database == "" {
+		return nil
+	}
+	source := &Source{Kind: found.Kind, Port: orInt(found.Port, databases[found.Kind].Port), Database: found.Database,
+		User: found.User, EnvFile: envFile, URLKey: "DATABASE_URL"}
+	if source.User == "" {
+		source.User = map[bool]string{true: "postgres", false: "root"}[found.Kind == "postgres"]
+	}
+	if found.Kind != "postgres" {
+		if source.Version = serverVersion(source.Port); strings.Contains(strings.ToLower(source.Version), "mariadb") {
+			source.Kind = "mariadb"
+		}
+	}
+	return source
+}
+
+func orInt(value, fallback int) int {
+	if value != 0 {
+		return value
+	}
+	return fallback
+}
+
+var portFlag = regexp.MustCompile(`(?:^|\s)(?:-p|--port)[ =](\d{4,5})\b`)
+
+// devPort is the port the app says it serves on: PORT in its env files, or -p / --port in its dev script.
+func devPort(folder string, env map[string]string) int {
+	if port, err := strconv.Atoi(env["PORT"]); err == nil && port >= 1024 {
+		return port
+	}
+	script, _ := object(detect.ReadJSON(filepath.Join(folder, "package.json"))["scripts"])["dev"].(string)
+	if found := portFlag.FindStringSubmatch(script); found != nil {
+		port, _ := strconv.Atoi(found[1])
+		return port
+	}
+	return 0
+}
+
+// nodeCommand starts an existing app in its container so that the computer reaches it: Vite and Next.js listen on
+// localhost unless told otherwise, so they get 0.0.0.0; an app without a dev script is started.
+func nodeCommand(kind, folder string, port int) string {
+	scripts := object(detect.ReadJSON(filepath.Join(folder, "package.json"))["scripts"])
+	dev, _ := scripts["dev"].(string)
+	switch {
+	case kind == "nextjs":
+		return fmt.Sprintf("npm run dev -- --hostname 0.0.0.0 --port %d", port)
+	case strings.HasPrefix(strings.TrimSpace(dev), "vite"):
+		return fmt.Sprintf("npm run dev -- --host 0.0.0.0 --port %d --strictPort", port)
+	case dev == "" && scripts["start"] != nil:
+		return "npm start"
+	}
+	return "npm run dev"
+}
+
+func (a *adoption) node(app *omap.Map, path, folder, where string) {
+	envPath := func(file string) string { return filepath.ToSlash(filepath.Join(folder, filepath.Base(file))) }
+	value := func(key string) any { found, _ := app.Get(key); return found }
+	kind := value("type").(string)
+	if version := nodeVersion(path); version != value("version") {
+		app.Set("version", version)
+		a.note("Node %s for %s in %s: the app asks for it (.nvmrc, .node-version or engines).", version, apps[kind].Title, where)
+	}
+	env, from := ReadNodeEnv(path)
+	if port := devPort(path, env); port != 0 && port != value("port").(int) {
+		delete(a.used, value("port").(int))
+		moved := a.freePort(port)
+		app.Set("port", moved)
+		if moved == port {
+			a.note("Port %d for %s in %s: the app's own (PORT or its dev script).", port, apps[kind].Title, where)
+		} else {
+			a.note("%s in %s serves on %d, which is taken on this computer: it gets %d.", apps[kind].Title, where, port, moved)
+		}
+	}
+	if raw := env["DATABASE_URL"]; raw != "" && a.database == nil {
+		found, ok := parseDatabaseURL(raw)
+		switch {
+		case !ok:
+		case found.Kind == "sqlite":
+			a.database = omap.New("type", "none")
+			a.note("SQLite (DATABASE_URL in %s): the file stays in the project, so no database container.", envPath(from["DATABASE_URL"]))
+		default:
+			if source := sourceFromURL(raw, from["DATABASE_URL"]); source != nil {
+				a.useSource(source, envPath(from["DATABASE_URL"]), false)
+			} else {
+				a.database = omap.New("type", found.Kind, "version", databases[found.Kind].Versions[0], "port", a.freePort(databases[found.Kind].Port))
+				a.note("DATABASE_URL in %s points to %s, not to this computer: the stack gets its own, empty %s.",
+					envPath(from["DATABASE_URL"]), orText(found.Host, "another computer"), databases[found.Kind].Title)
+			}
+		}
+	}
+	if redis, ok := parseRedisURL(env["REDIS_URL"]); ok && redis {
+		a.redis, a.env = true, true
+		a.note("Redis: REDIS_URL in %s.", envPath(from["REDIS_URL"]))
+	}
+	if file := testEnvWith(path, "DATABASE_URL"); file != "" {
+		a.note("%s has its own DATABASE_URL for the tests: in the container the stack's wins, so run those tests on this computer "+
+			"or give them their database another way.", filepath.ToSlash(filepath.Join(folder, file)))
+	}
+}
+
+// parseRedisURL: the app uses Redis on this computer.
+func parseRedisURL(raw string) (bool, bool) {
+	parsed, err := url.Parse(strings.Trim(strings.TrimSpace(raw), `"'`))
+	if raw == "" || err != nil || (parsed.Scheme != "redis" && parsed.Scheme != "rediss") {
+		return false, false
+	}
+	return slices.Contains(localHosts, strings.ToLower(parsed.Hostname())), true
+}
+
+// testEnvWith is the app's test env file that sets the key ("" when none does).
+func testEnvWith(folder, key string) string {
+	for _, name := range []string{".env.test.local", ".env.test"} {
+		if _, ok := detect.ParseEnv(detect.ReadText(filepath.Join(folder, name)))[key]; ok {
+			return name
+		}
+	}
+	return ""
 }

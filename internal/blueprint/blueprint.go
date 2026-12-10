@@ -752,12 +752,23 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 	// An existing Laravel app keeps its own .env: the stack's database gets the name it asks for.
 	dbName := underscored
 	for _, app := range spec.Apps {
-		if app.Type == "laravel" && app.Mode == "existing" {
+		if app.Mode != "existing" {
+			continue
+		}
+		wanted, kind := "", ""
+		switch app.Type {
+		case "laravel":
 			own, _ := readAppEnv(app.Path)
-			if wanted := own["DB_DATABASE"]; wanted != "" && sameFamily(connectionKind(own["DB_CONNECTION"]), spec.Database.Type) &&
-				!strings.ContainsAny(wanted, "`'\"\\$/ ") {
-				dbName = wanted
-			}
+			wanted, kind = own["DB_DATABASE"], connectionKind(own["DB_CONNECTION"])
+		case "node", "nextjs":
+			own, _ := ReadNodeEnv(app.Path)
+			found, _ := parseDatabaseURL(own["DATABASE_URL"])
+			wanted, kind = found.Database, found.Kind
+		default:
+			continue
+		}
+		if wanted != "" && sameFamily(kind, spec.Database.Type) && !strings.ContainsAny(wanted, "`'\"\\$/ ") {
+			dbName = wanted
 			break
 		}
 	}
@@ -979,24 +990,52 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 		case "nextjs", "node":
 			appEnv := omap.New("HOME", "/tmp", "PORT", strconv.Itoa(app.Port))
 			command := "npm run dev"
+			var own map[string]string
+			if app.Mode == "existing" {
+				var from map[string]string
+				own, from = ReadNodeEnv(app.Path)
+				if source := sourceFromURL(own["DATABASE_URL"], from["DATABASE_URL"]); copyFrom == nil && source != nil {
+					withContainer(source)
+					copyFrom = source
+				}
+				if file := testEnvWith(app.Path, "DATABASE_URL"); file != "" && dbURL != "" {
+					warnings = append(warnings, fmt.Sprintf("%s/%s sets DATABASE_URL for the tests, but in the container the stack's wins: "+
+						"tests run there would use the development database.", app.Folder, file))
+				}
+			}
 			if app.Type == "nextjs" {
 				appEnv.Set("WATCHPACK_POLLING", "true")
 				if apiPort != 0 {
 					appEnv.Update(omap.New("NEXT_PUBLIC_API_URL", fmt.Sprintf("http://localhost:%d", apiPort), "API_INTERNAL_URL", fmt.Sprintf("http://%s:%d", apiService, apiPort)))
 				}
 				command = fmt.Sprintf("npm run dev -- --hostname 0.0.0.0 --port %d", app.Port)
-			} else {
-				appEnv.Set("HOST", "0.0.0.0")
-				if dbURL != "" {
+				if own["DATABASE_URL"] != "" && dbURL != "" { // an existing Next.js app with its own database (Prisma, say)
 					appEnv.Set("DATABASE_URL", dbURL)
 				}
-				if spec.Extras["redis"] {
+				if _, ok := parseRedisURL(own["REDIS_URL"]); ok && spec.Extras["redis"] {
+					appEnv.Set("REDIS_URL", "redis://redis:6379")
+				}
+			} else {
+				appEnv.Set("HOST", "0.0.0.0")
+				// An existing app gets only what its own env files name: a front end without a database gets none.
+				if dbURL != "" && (app.Mode == "new" || own["DATABASE_URL"] != "") {
+					appEnv.Set("DATABASE_URL", dbURL)
+				}
+				if spec.Extras["redis"] && (app.Mode == "new" || own["REDIS_URL"] != "") {
 					appEnv.Set("REDIS_URL", "redis://redis:6379")
 				}
 			}
+			nodeMounts := list(fromInfra + ":/app")
+			if app.Mode == "existing" {
+				command = nodeCommand(app.Type, app.Path, app.Port)
+				if !plat.Linux { // the computer's node_modules has no Linux builds of esbuild, sharp and the rest
+					nodeMounts = append(nodeMounts, service+"_node_modules:/app/node_modules")
+					volumes.Set(service+"_node_modules", &omap.Map{})
+				}
+			}
 			entry := omap.New("image", "node:"+app.Version, "restart", "unless-stopped").Update(user).Update(omap.New("working_dir", "/app",
-				"command", command, "volumes", list(fromInfra+":/app"), "environment", appEnv, "ports", list(fmt.Sprintf("127.0.0.1:%d:%d", app.Port, app.Port))))
-			if healthy.Len() > 0 && app.Type == "node" {
+				"command", command, "volumes", nodeMounts, "environment", appEnv, "ports", list(fmt.Sprintf("127.0.0.1:%d:%d", app.Port, app.Port))))
+			if healthy.Len() > 0 && (app.Type == "node" && app.Mode == "new" || hasKey(appEnv, "DATABASE_URL") || hasKey(appEnv, "REDIS_URL")) {
 				entry.Set("depends_on", healthy)
 			}
 			services.Set(service, entry)
@@ -1012,7 +1051,7 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 					"scripts", omap.New("dev", "node --watch index.js", "start", "node index.js")))
 				files = append(files, File{Path: filepath.Join(app.Path, "package.json"), Content: pkg + "\n"},
 					File{Path: filepath.Join(app.Path, "index.js"), Content: nodeStarter})
-			case !isDir(filepath.Join(app.Path, "node_modules")):
+			case !isDir(filepath.Join(app.Path, "node_modules")) || !plat.Linux:
 				steps = append(steps, Step{Title: "npm install in " + app.Folder, Compose: []string{"run", "--rm", "--no-deps", service, "npm", "install"}})
 			}
 		case "expo":
@@ -1066,7 +1105,7 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 		}
 		files = append(files, File{Path: filepath.Join(infraDir, ".env"), Content: envText.String(), Secret: true},
 			File{Path: filepath.Join(infraDir, ".env.example"), Content: example.String()},
-			File{Path: filepath.Join(infraDir, ".gitignore"), Content: ".env\n"})
+			File{Path: filepath.Join(infraDir, ".gitignore"), Content: ".env\n*.bak\n"})
 		steps = append(steps, Step{Title: "Start the stack (docker compose up)", Compose: []string{"up", "-d", "--build", "--wait", "--remove-orphans"}})
 		switch {
 		case dbService == "":
@@ -1247,6 +1286,8 @@ func orText(values ...string) string {
 	}
 	return ""
 }
+
+func hasKey(m *omap.Map, key string) bool { _, ok := m.Get(key); return ok }
 
 // madeHere: a file this setup wrote (its first line says so), so writing it again loses nothing of the user's.
 func madeHere(path string) bool {

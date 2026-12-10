@@ -204,6 +204,12 @@ For a folder with code, the form starts from what the apps' own files say, and t
   copies that database into the stack's: `mysqldump`, `mariadb-dump` or `pg_dump` from the database's official
   image, loaded with the client in the container. It runs only while the stack's database has no tables, and the
   original is only read. SQLite stays in the project, with no database container.
+- **Node.js and Next.js:** the Node version from `.nvmrc`, `.node-version` or `engines`, the port from `PORT` or the
+  dev script's `-p`/`--port`, and from `.env.development.local`, `.env.local`, `.env.development` and `.env` (the
+  order Next.js reads them) `DATABASE_URL` and `REDIS_URL`. A `DATABASE_URL` to this computer is copied like
+  Laravel's (its password is read from the URL when the copy runs); `file:` (SQLite) stays in the project. Only
+  an app whose env names a database gets one: a front end next to an API doesn't. Vite and Next.js are told to
+  listen on `0.0.0.0`, so the computer reaches them, and npm scripts run in the app's container.
 - **Ports** taken on this computer (by your own MySQL, say) are moved to the next free one.
 - **A bare React Native app** keeps its app id from `android/app/build.gradle`.
 - The app's own `.env` is not changed. The container gets only what `.env` can't know (the hosts, the ports, the
