@@ -23,6 +23,22 @@ JS, CSS) and the JSON API stay the same, so `tests/smoke.py` checks that the Go 
 - After parity: a colour pass on the page. Blue = your next step, green = running, amber = needs you,
   red = deletes or failed, grey = idle. Colours only: the interface stays in English (a tool for developers).
 
+## Where things stand (10 Dec)
+
+- The port is finished. `main` is the Go version, the Python one stays at tag `v0.1.0`, and the repo is public.
+- v0.2.0 is released. Every archive was built by `release.yml`, and the install from GitHub was checked on Linux.
+- On `main` but not released yet: the UI pass (5ba9ccd).
+- Next:
+  1. Hear back from the Windows test from GitHub and from the look at the UI build, and fix what turns up.
+  2. Release v0.2.1. Write `docs/releases/v0.2.1.md` first, or `release.yml` takes `template.md`. Then tag `v0.2.1`
+     on `main` and push the tag.
+  3. Database: write and import (item 3 below), released as 0.3.
+- CI notes:
+  - `actions/checkout@v4` and `setup-go@v5` run on Node 20, which GitHub has deprecated: move them to their
+    Node 24 versions.
+  - `macos-latest` (Apple silicon) jobs sometimes get no runner at all ("not acquired"). The Intel Mac job covers
+    the tests then.
+
 ## After parity (decided 7 Dec)
 
 1. Own window. `edt` opens a native window (the system's web view: WebKitGTK on Linux, WebView2 on Windows,
@@ -31,7 +47,8 @@ JS, CSS) and the JSON API stay the same, so `tests/smoke.py` checks that the Go 
    opens the http://127.0.0.1 page most simply. A web view needs cgo on Linux and macOS, so release builds are made
    on each system (a CI matrix) instead of cross-compiled: settle this before the installers. Linux needs
    libwebkit2gtk-4.1 (most desktops have it; the installer says how to get it).
-2. The colour pass (above).
+2. The colour pass (above). Done in 5ba9ccd, together with a next-step line on Overview and Start on the
+   Database page; not released yet.
 3. Database: write and import.
    - Read only stays the default; writing is switched on per database for the session, with a red "Writing" badge.
    - SQL window: several statements, Ctrl+Enter, a history per database, rows affected per statement. DROP,
