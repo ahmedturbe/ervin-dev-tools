@@ -1,0 +1,226 @@
+package blueprint
+
+// A project that already exists: the setup reads what its apps need from their own files.
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// suggestion is Suggest's answer as the page gets it.
+func suggestion(t *testing.T, root string) map[string]any {
+	t.Helper()
+	data, _ := json.Marshal(Suggest(root))
+	var value map[string]any
+	if err := json.Unmarshal(data, &value); err != nil {
+		t.Fatal(err)
+	}
+	return value
+}
+
+// localServer: a database answers on these ports, with this greeting.
+func localServer(t *testing.T, greeting string, ports ...int) {
+	saved := serverVersion
+	t.Cleanup(func() { serverVersion = saved })
+	serverVersion = func(port int) string {
+		if slices.Contains(ports, port) {
+			return greeting
+		}
+		return ""
+	}
+	portInUse = func(port int) bool { return slices.Contains(ports, port) }
+}
+
+func TestComposerConstraints(t *testing.T) {
+	for _, c := range []struct {
+		constraint, version string
+		want                bool
+	}{
+		{"^8.3", "8.4", true}, {"^8.3", "8.2", false}, {"^8.4", "8.5", true}, {"~8.4.28", "8.4", true}, {"~8.4.28", "8.5", false},
+		{"~8.4", "8.5", true}, {"~8.4.28 || ^8.5.13", "8.5", true}, {">=8.2 <8.4", "8.3", true}, {">=8.2,<8.4", "8.4", false},
+		{"8.3.*", "8.3", true}, {"8.3.*", "8.4", false}, {"^7.4|^8.0", "8.4", true}, {">=7.2 <8.0", "8.4", false}, {"*", "8.2", true},
+	} {
+		if got := Allows(c.constraint, c.version); got != c.want {
+			t.Errorf("Allows(%q, %s) = %v", c.constraint, c.version, got)
+		}
+	}
+	for constraint, want := range map[string]string{"^8.3": "8.4", "^8.4": "8.4", "~8.4.28 || ^8.5.13": "8.4", "^8.5": "8.5",
+		"~8.2.0": "8.2", ">=7.2 <8.0": "", "": "8.4"} {
+		if got := fitPHP(constraint); got != want {
+			t.Errorf("fitPHP(%q) = %q, want %q", constraint, got, want)
+		}
+	}
+}
+
+func TestAnExistingLaravelAppIsReadFromItsOwnFiles(t *testing.T) {
+	root := quiet(t)
+	localServer(t, "8.0.46-0ubuntu0.24.04.6", 3306, 8000)
+	write(t, root, "composer.json", `{"require": {"php": "^8.3", "laravel/framework": "^13.0"}}`)
+	write(t, root, "composer.lock", `{"packages": [{"name": "x/y", "require": {"ext-imagick": "*", "ext-mbstring": "*", "ext-pdo_mysql": "*"}}]}`)
+	write(t, root, ".env", "DB_CONNECTION=mysql\nDB_HOST=127.0.0.1\nDB_PORT=3306\nDB_DATABASE=shop_l13\nDB_USERNAME=shop\n"+
+		"DB_PASSWORD=secret\nQUEUE_CONNECTION=database\nCACHE_STORE=database\nREDIS_HOST=127.0.0.1\nMAIL_MAILER=log\n")
+	write(t, root, "routes/console.php", "<?php\nSchedule::command('reports:send')->daily();\n")
+	s := suggestion(t, root)
+	app := s["apps"].([]any)[0].(map[string]any)
+	if app["version"] != "8.4" || app["port"] != float64(8001) {
+		t.Errorf("app %v: want PHP 8.4 on 8001 (8000 is taken)", app)
+	}
+	db := s["database"].(map[string]any)
+	if db["type"] != "mysql" || db["version"] != "8.4" || db["port"] != float64(3307) || db["copy"] != true {
+		t.Errorf("database %v: want MySQL 8.4 on 3307 (3306 is the app's own), with its data copied", db)
+	}
+	extras := s["extras"].(map[string]any)
+	if extras["redis"] != false || extras["mailpit"] != false || s["queue"] != true || s["scheduler"] != true {
+		t.Errorf("extras %v queue %v scheduler %v", extras, s["queue"], s["scheduler"])
+	}
+	if from, _ := s["copy_from"].(string); !strings.Contains(from, "MySQL 8.0.46") || !strings.Contains(from, "shop_l13") {
+		t.Errorf("copy_from %q", from)
+	}
+	notes := strings.Join(func() []string {
+		found := []string{}
+		for _, note := range s["found"].([]any) {
+			found = append(found, note.(string))
+		}
+		return found
+	}(), "\n")
+	for _, words := range []string{"PHP 8.4: composer.json asks for ^8.3", "imagick", "Port 8000 is taken", "copies the data", "No Mailpit"} {
+		if !strings.Contains(notes, words) {
+			t.Errorf("notes lack %q:\n%s", words, notes)
+		}
+	}
+
+	result := mustPlan(t, s, root)
+	files := filesOf(result)
+	if dockerfile := files["infra/docker/"+result.Spec.Apps[0].Service+"/Dockerfile"].Content; !strings.Contains(dockerfile, "opcache imagick") ||
+		strings.Contains(dockerfile, "mbstring") {
+		t.Errorf("Dockerfile:\n%s", dockerfile)
+	}
+	compose := files["infra/compose.yaml"].Content
+	if !strings.Contains(compose, "DB_CONNECTION: mysql") || !strings.Contains(compose, `"127.0.0.1:3307:3306"`) {
+		t.Errorf("compose.yaml:\n%s", compose)
+	}
+	var copy *CopyStep
+	for _, step := range result.Steps {
+		if step.Copy != nil {
+			copy = step.Copy
+		}
+	}
+	if copy == nil {
+		t.Fatalf("no copy step: %v", commandsOf(result))
+	}
+	dump := strings.Join(copy.Dump, " ")
+	for _, words := range []string{"-e MYSQL_PWD mysql:8.0 mysqldump", "--port 3306 --user shop", "--single-transaction", "shop_l13"} {
+		if !strings.Contains(dump, words) {
+			t.Errorf("dump %q lacks %q", dump, words)
+		}
+	}
+	if copy.Source.EnvFile != filepath.Join(root, ".env") || strings.Contains(dump, "secret") {
+		t.Errorf("the password must be read from .env when the copy runs, never kept: %+v", copy)
+	}
+	plan, _ := json.Marshal(Public(result))
+	if strings.Contains(string(plan), "secret") {
+		t.Error("the password reached the page")
+	}
+	if slices.ContainsFunc(commandsOf(result), func(c string) bool { return strings.Contains(c, "migrate") }) {
+		t.Error("migrations of existing code are the developer's call")
+	}
+	if len(result.Warnings) > 0 {
+		t.Errorf("warnings %v", result.Warnings)
+	}
+}
+
+func TestADatabaseThatIsDownCanStillBeCopiedLater(t *testing.T) {
+	root := quiet(t)
+	localServer(t, "")
+	write(t, root, "composer.json", `{"require": {"php": "^8.3", "laravel/framework": "^13.0"}}`)
+	write(t, root, ".env", "DB_CONNECTION=mysql\nDB_HOST=127.0.0.1\nDB_PORT=3307\nDB_DATABASE=tefsir\n")
+	s := suggestion(t, root)
+	db := s["database"].(map[string]any)
+	if db["type"] != "mysql" || db["copy"] != false || s["copy_from"] == nil || db["port"] != float64(3306) {
+		t.Errorf("database %v copy_from %v", db, s["copy_from"])
+	}
+	db["copy"] = true
+	result := mustPlan(t, s, root)
+	if !slices.ContainsFunc(result.Warnings, func(w string) bool { return strings.Contains(w, "Nothing answers on port 3307") }) {
+		t.Errorf("warnings %v", result.Warnings)
+	}
+}
+
+func TestSQLiteStaysInTheProject(t *testing.T) {
+	root := quiet(t)
+	write(t, root, "composer.json", `{"require": {"php": "^8.4", "laravel/framework": "^13.0"}}`)
+	write(t, root, ".env", "DB_CONNECTION=sqlite\nDB_DATABASE="+filepath.Join(root, "database", "database.sqlite")+"\nMAIL_MAILER=log\n")
+	s := suggestion(t, root)
+	if db := s["database"].(map[string]any); db["type"] != "none" {
+		t.Errorf("database %v", db)
+	}
+	result := mustPlan(t, s, root)
+	if compose := filesOf(result)["infra/compose.yaml"].Content; !strings.Contains(compose, "DB_DATABASE: /app/database/database.sqlite") ||
+		strings.Contains(compose, "DB_CONNECTION") {
+		t.Errorf("compose.yaml:\n%s", compose)
+	}
+
+	write(t, root, ".env", "DB_CONNECTION=sqlite\nDB_DATABASE=/somewhere/else.sqlite\n")
+	if result := mustPlan(t, s, root); !slices.ContainsFunc(result.Warnings, func(w string) bool { return strings.Contains(w, "outside") }) {
+		t.Errorf("warnings %v", result.Warnings)
+	}
+}
+
+func TestAMariaDBServerGetsMariaDB(t *testing.T) {
+	root := quiet(t)
+	localServer(t, "5.5.5-10.4.32-MariaDB", 3306)
+	write(t, root, "backend/composer.json", `{"require": {"laravel/framework": "^11.0"}}`)
+	write(t, root, "backend/.env", "DB_CONNECTION=mysql\nDB_DATABASE=clinic\nDB_USERNAME=root\nDB_PASSWORD=\n")
+	s := suggestion(t, root)
+	if db := s["database"].(map[string]any); db["type"] != "mariadb" || db["version"] != "11.8" {
+		t.Errorf("database %v", db)
+	}
+	if from := s["copy_from"].(string); !strings.Contains(from, "MariaDB 10.4.32") {
+		t.Errorf("copy_from %q", from)
+	}
+	result := mustPlan(t, s, root)
+	var copy *CopyStep
+	for _, step := range result.Steps {
+		if step.Copy != nil {
+			copy = step.Copy
+		}
+	}
+	if copy == nil || !strings.Contains(strings.Join(copy.Dump, " "), "mariadb:11.8 mariadb-dump") ||
+		!strings.Contains(strings.Join(copy.Load, " "), "exec mariadb -uroot") {
+		t.Errorf("copy %+v", copy)
+	}
+}
+
+func TestDataIsCopiedOnlyBetweenTheSameKind(t *testing.T) {
+	root := quiet(t)
+	localServer(t, "8.0.46", 3306)
+	write(t, root, "composer.json", `{"require": {"laravel/framework": "^13.0"}}`)
+	write(t, root, ".env", "DB_CONNECTION=mysql\nDB_DATABASE=shop\n")
+	s := suggestion(t, root)
+	s["database"] = map[string]any{"type": "postgres", "version": "17", "copy": true}
+	result := mustPlan(t, s, root)
+	if !slices.ContainsFunc(result.Warnings, func(w string) bool { return strings.Contains(w, "can't be copied") }) ||
+		slices.ContainsFunc(result.Steps, func(s Step) bool { return s.Copy != nil }) {
+		t.Errorf("warnings %v", result.Warnings)
+	}
+}
+
+func TestABareReactNativeAppKeepsItsAppID(t *testing.T) {
+	root := quiet(t)
+	write(t, root, "package.json", `{"dependencies": {"react-native": "0.88.0"}}`)
+	write(t, root, "android/app/build.gradle", "android {\n  defaultConfig {\n    applicationId \"com.asistent\"\n  }\n}\n")
+	s := suggestion(t, root)
+	if phone := s["phone"].(map[string]any); phone["app_id"] != "com.asistent" || phone["target"] != "android" {
+		t.Errorf("phone %v", phone)
+	}
+	result := mustPlan(t, s, root)
+	if slices.ContainsFunc(result.Steps, func(s Step) bool { return s.AppID != nil || s.EnvKey != nil }) {
+		t.Errorf("a bare app's id and settings are in android/ and ios/: %v", commandsOf(result))
+	}
+	if settings := filesOf(result)[".edt.json"].Content; !strings.Contains(settings, `"app_id": "com.asistent"`) {
+		t.Errorf(".edt.json:\n%s", settings)
+	}
+}

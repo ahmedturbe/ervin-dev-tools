@@ -61,7 +61,7 @@ type appKind struct {
 }
 
 var apps = map[string]appKind{
-	"laravel": {"Laravel API", "backend", 8000, "container", []string{"8.4", "8.3", "8.2"}, "PHP",
+	"laravel": {"Laravel API", "backend", 8000, "container", []string{"8.4", "8.5", "8.3", "8.2"}, "PHP",
 		"PHP with Composer and the usual extensions, served by `php artisan serve`. A queue worker and the " +
 			"scheduler can run next to it.", "composer create-project laravel/laravel"},
 	"nextjs": {"Next.js web", "web", 3000, "container", []string{"22", "24", "20"}, "Node", "Next.js dev server in a Node container.",
@@ -247,13 +247,26 @@ func Suggest(root string) *omap.Map {
 	if kinds["expo"] {
 		target = "android"
 	}
+	adopted := adopt(root, found)
+	if adopted.database != nil {
+		database = adopted.database
+	}
+	redis, mailpit := kinds["laravel"], kinds["laravel"]
+	if adopted.env {
+		redis, mailpit = adopted.redis, adopted.mailpit
+	}
 	list := make([]any, len(found))
 	for i, app := range found {
 		list[i] = app
 	}
+	var copyFrom any
+	if adopted.source != nil {
+		copyFrom = adopted.source.Title()
+	}
 	return omap.New("name", Slug(filepath.Base(filepath.Clean(root))), "infra", "infra", "apps", list, "database", database,
-		"extras", omap.New("redis", kinds["laravel"], "mailpit", kinds["laravel"], "minio", false),
-		"phone", omap.New("target", target, "app_id", ""), "queue", false, "scheduler", false)
+		"extras", omap.New("redis", redis, "mailpit", mailpit, "minio", false),
+		"phone", omap.New("target", target, "app_id", adopted.appID), "queue", adopted.queue, "scheduler", adopted.scheduler,
+		"found", adopted.notes, "copy_from", copyFrom)
 }
 
 // Checking the form --------------------------------------------------------------------------------------------------
@@ -283,6 +296,7 @@ type Database struct {
 	Type    string `json:"type"`
 	Version string `json:"version,omitempty"`
 	Port    int    `json:"port,omitempty"`
+	Copy    bool   `json:"copy,omitempty"` // the data of the database an existing app uses now is copied in
 }
 
 type Phone struct {
@@ -483,7 +497,7 @@ func Validate(raw any, root string) (Spec, error) {
 		if !ok {
 			return Spec{}, fail("Port %s for the database: use 1024–65535.", pyStr(rawDatabase["port"]))
 		}
-		spec.Database = Database{kind, version, port}
+		spec.Database = Database{kind, version, port, truthy(rawDatabase["copy"])}
 	}
 	for _, key := range extraOrder {
 		spec.Extras[key] = truthy(object(form["extras"])[key])
@@ -637,18 +651,22 @@ http.createServer((request, response) => {
 }).listen(port, host, () => console.log(` + "`Listening on http://localhost:${port}`" + `));
 `
 
-func dockerfileLaravel(php string) string {
-	return fmt.Sprintf(`# PHP %s for Laravel: Composer and the extensions Laravel's usual packages need.
+func dockerfileLaravel(php string, extra []string) string {
+	extensions, why := strings.Join(append(slices.Clone(baseExtensions), extra...), " "), ""
+	if len(extra) > 0 {
+		why = "\n# The app's packages also ask for: " + strings.Join(extra, ", ") + " (composer.json / composer.lock)."
+	}
+	return fmt.Sprintf(`# PHP %s for Laravel: Composer and the extensions Laravel's usual packages need.%s
 # install-php-extensions is the standard installer used by the official PHP images' docs.
 FROM php:%s-cli
 COPY --from=mlocati/php-extension-installer /usr/bin/install-php-extensions /usr/local/bin/
-RUN install-php-extensions pdo_pgsql pdo_mysql redis pcntl intl zip bcmath gd exif opcache \
+RUN install-php-extensions %s \
  && apt-get update && apt-get install -y --no-install-recommends git unzip \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer
 ENV COMPOSER_HOME=/tmp/composer
 WORKDIR /app
-`, php, php)
+`, php, why, php, extensions)
 }
 
 // File is one file of the plan.
@@ -681,6 +699,7 @@ type Step struct {
 	Cwd     string     `json:"cwd,omitempty"`
 	EnvKey  *EnvKey    `json:"env_key,omitempty"`
 	AppID   *AppIDStep `json:"app_id,omitempty"`
+	Copy    *CopyStep  `json:"copy,omitempty"`
 }
 
 // Result is a plan: what the page previews and the job runs.
@@ -722,6 +741,7 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 	fixed := func(value string) func() string { return func() string { return value } }
 
 	// The database
+	var copyFrom *Source // the database an existing app uses now, when its data is copied in
 	db := spec.Database
 	dbService, dbEnv, dbURL := "", &omap.Map{}, ""
 	switch db.Type {
@@ -810,8 +830,19 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 		service := app.Service
 		switch app.Type {
 		case "laravel":
-			files = append(files, File{Path: filepath.Join(infraDir, "docker", service, "Dockerfile"), Content: dockerfileLaravel(app.Version)})
+			extra := []string{}
+			if app.Mode == "existing" {
+				extra = PHPExtensions(app.Path)
+			}
+			files = append(files, File{Path: filepath.Join(infraDir, "docker", service, "Dockerfile"), Content: dockerfileLaravel(app.Version, extra)})
 			appEnv := omap.New("HOME", "/tmp", "APP_URL", fmt.Sprintf("http://localhost:%d", app.Port), "PHP_CLI_SERVER_WORKERS", "4").Update(dbEnv)
+			if app.Mode == "existing" {
+				own, ownFile := readAppEnv(app.Path)
+				warnings = append(warnings, ownSettings(app, own, spec, dbService, appEnv)...)
+				if source := sourceOf(own, filepath.Join(app.Path, ownFile)); spec.Database.Copy && copyFrom == nil && source != nil && ownFile == ".env" {
+					copyFrom = source
+				}
+			}
 			if spec.Extras["redis"] {
 				appEnv.Update(omap.New("REDIS_HOST", "redis", "REDIS_PORT", "6379", "CACHE_STORE", "redis", "QUEUE_CONNECTION", "redis"))
 			}
@@ -900,11 +931,12 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 				manager := detect.PackageManager(app.Path, root, detect.ReadJSON(filepath.Join(app.Path, "package.json")))
 				steps = append(steps, Step{Title: fmt.Sprintf("%s install in %s", manager, app.Folder), Argv: []string{orText(which(manager), manager), "install"}, Cwd: app.Path})
 			}
-			if apiPort != 0 {
+			bare := app.Mode == "existing" && !isExpo(app.Path) // its settings and app id live in android/ and ios/
+			if apiPort != 0 && !bare {
 				steps = append(steps, Step{Title: fmt.Sprintf("API address for the app (%s/.env)", app.Folder),
 					EnvKey: &EnvKey{filepath.Join(app.Path, ".env"), "EXPO_PUBLIC_API_URL", fmt.Sprintf("http://localhost:%d", apiPort)}})
 			}
-			if spec.Phone.AppID != "" {
+			if spec.Phone.AppID != "" && !bare {
 				steps = append(steps, Step{Title: fmt.Sprintf("App id %s in %s/app.json", spec.Phone.AppID, app.Folder),
 					AppID: &AppIDStep{filepath.Join(app.Path, "app.json"), spec.Phone.AppID}})
 			}
@@ -939,6 +971,27 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 			File{Path: filepath.Join(infraDir, ".env.example"), Content: example.String()},
 			File{Path: filepath.Join(infraDir, ".gitignore"), Content: ".env\n"})
 		steps = append(steps, Step{Title: "Start the stack (docker compose up)", Compose: []string{"up", "-d", "--build", "--wait"}})
+		switch {
+		case !db.Copy || dbService == "":
+		case copyFrom == nil:
+			warnings = append(warnings, "Nothing to copy the data from: no existing app's .env names a database on this computer. "+
+				"The database in the container starts empty.")
+		case !sameFamily(copyFrom.Kind, db.Type):
+			warnings = append(warnings, fmt.Sprintf("The data can't be copied from %s into %s: choose %s here to copy it, "+
+				"or leave the copy out.", copyFrom.Title(), databases[db.Type].Title, map[string]string{"mysql": "MySQL", "mariadb": "MariaDB", "postgres": "PostgreSQL"}[copyFrom.Kind]))
+		default:
+			if copyFrom.Kind != db.Type && copyFrom.Kind != "postgres" {
+				warnings = append(warnings, fmt.Sprintf("The data comes from %s into %s: most dumps load, but if this one fails, "+
+					"choose the same kind of database here.", copyFrom.Title(), databases[db.Type].Title))
+			}
+			if !portInUse(copyFrom.Port) {
+				warnings = append(warnings, fmt.Sprintf("Nothing answers on port %d now: start %s before Create, or leave the copy out.",
+					copyFrom.Port, copyFrom.Title()))
+			}
+			copy := copyStep(*copyFrom, db, dbService)
+			steps = append(steps, Step{Title: fmt.Sprintf("Copy the data from %s (only while the %s database has no tables)", copyFrom.Title(), dbService),
+				Copy: &copy})
+		}
 		for _, app := range spec.Apps {
 			if app.Type == "laravel" && app.Mode == "new" && dbService != "" {
 				steps = append(steps, Step{Title: fmt.Sprintf("Laravel's tables in the %s database (artisan migrate)", databases[db.Type].Title),
@@ -1103,6 +1156,9 @@ func Public(result Result) map[string]any {
 		case step.Argv != nil:
 			command = strings.Join(append([]string{filepath.Base(step.Argv[0])}, step.Argv[1:]...), " ")
 			where = rel(step.Cwd, result.Root)
+		case step.Copy != nil:
+			command = fmt.Sprintf("docker %s | docker compose %s", strings.Join(step.Copy.Dump, " "), strings.Join(step.Copy.Load, " "))
+			where = rel(result.InfraDir, result.Root)
 		case step.EnvKey != nil:
 			command = fmt.Sprintf("%s=%s (added only when the key is missing)", step.EnvKey.Key, step.EnvKey.Value)
 			where = rel(filepath.Dir(step.EnvKey.Path), result.Root)
@@ -1242,6 +1298,12 @@ func Run(result Result) int {
 			say("  skipped: the folder already has files (made by an earlier run?)")
 			continue
 		}
+		if step.Copy != nil {
+			if code := runCopy(*step.Copy, result.InfraDir); code != 0 {
+				return code
+			}
+			continue
+		}
 		if step.EnvKey != nil {
 			done, err := SetEnvKey(step.EnvKey.Path, step.EnvKey.Key, step.EnvKey.Value)
 			switch {
@@ -1285,6 +1347,9 @@ func Run(result Result) int {
 		}
 	}
 	say("\n✓ Done.")
+	if hint := emptyDatabaseHint(result); hint != "" {
+		say(hint)
+	}
 	switch result.Phone.Target {
 	case "android":
 		say("Next: Phone & emulator → Connect phone (or start an emulator there). The app reaches the API as localhost.")

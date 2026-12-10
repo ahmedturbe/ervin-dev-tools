@@ -177,8 +177,8 @@ Any engine that answers the `docker` command works, and Podman too:
 
 Add a folder, empty or with code already in it, and open **Project setup**:
 
-- **Apps**, each in its own folder: a Laravel API (PHP 8.2–8.4, in a container), Next.js, any Node app, and a
-  React Native app with Expo. Expo runs on the computer, because Metro has to reach the phone. For a new app the
+- **Apps**, each in its own folder: a Laravel API (PHP 8.2–8.5, in a container), Next.js, any Node app, and a
+  React Native app (Expo or bare). Expo runs on the computer, because Metro has to reach the phone. For a new app the
   official installer fills the folder (`composer create-project laravel/laravel`, `create-next-app`,
   `create-expo-app`). For existing code the code stays as it is and its dependencies are installed.
 - **A database:** PostgreSQL, PostGIS, MySQL or MariaDB, plus **Redis**, **Mailpit** (catches every e-mail) and
@@ -192,6 +192,22 @@ the files, never over an existing one, then runs the commands one by one in the 
 `.edt.json`. The apps get their database, Redis and mail settings from the Compose file. On Linux the containers
 run as you, so the files the installers write are yours and not root's. Without the tool, `docker compose` still
 runs it all.
+
+### A project that already exists
+
+For a folder with code, the form starts from what the apps' own files say, and the page lists what it read:
+
+- **Laravel:** the PHP version from `composer.json`, extra PHP extensions from `composer.lock`, and from `.env`
+  the database, Redis (only if the cache, queue or sessions use it), Mailpit (only for SMTP to this computer), a
+  queue worker and the scheduler.
+- **The database:** the same kind and close version as the one in `.env`. With **Copy the data** ticked, Create
+  copies that database into the stack's: `mysqldump`, `mariadb-dump` or `pg_dump` from the database's official
+  image, loaded with the client in the container. It runs only while the stack's database has no tables, and the
+  original is only read. SQLite stays in the project, with no database container.
+- **Ports** taken on this computer (by your own MySQL, say) are moved to the next free one.
+- **A bare React Native app** keeps its app id from `android/app/build.gradle`.
+- The app's own `.env` is not changed: the Compose settings win over it in the container, so the project still runs
+  the old way too. Migrations of existing code stay your call.
 
 ## Phones and emulators without Android Studio
 

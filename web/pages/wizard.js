@@ -95,6 +95,9 @@
       !info.engine.ok ? h('div', { class: 'note warn' }, `No container engine answers: ${info.engine.detail} `,
         h('a', { href: '#', onclick: (e) => { e.preventDefault(); DP.go('docker'); } }, 'Open the Docker page')) : null,
       info.has_compose ? h('div', { class: 'note' }, 'This folder already has a Compose stack. The setup only adds what is missing and never overwrites a file; a stack it makes goes to its own folder.') : null,
+      (info.suggestion.found || []).length ? card(h('div', { class: 'row grow' }, h('h2', null, 'Read from the project'),
+        h('span', { class: 'muted small' }, 'the form below starts from this; change anything')),
+        h('ul', { style: { margin: 0, paddingLeft: '20px' } }, info.suggestion.found.map((note) => h('li', { style: { padding: '2px 0' } }, note)))) : null,
 
       card('Project', h('div', { style: S.grid },
         field('Name', input(spec.name, (v) => { spec.name = v; changed(ctx); }), 'names the containers and volumes'),
@@ -111,11 +114,13 @@
       card('Database and services', h('div', { class: 'stack' },
         h('div', { style: S.grid },
           field('Database', select([['none', 'None']].concat(Object.entries(catalog.databases).map(([k, m]) => [k, m.title])), spec.database.type, (v) => {
-            spec.database = v === 'none' ? { type: 'none' } : { type: v, version: catalog.databases[v].versions[0], port: catalog.databases[v].port };
+            spec.database = v === 'none' ? { type: 'none' } : { type: v, version: catalog.databases[v].versions[0], port: catalog.databases[v].port, copy: !!spec.database.copy };
             changed(ctx, true);
           })),
           dbMeta ? field('Version', select(dbMeta.versions.map((v) => [v, v]), spec.database.version, (v) => { spec.database.version = v; changed(ctx); })) : null,
           dbMeta ? field('Port on this computer', input(spec.database.port || dbMeta.port, (v) => { spec.database.port = v; changed(ctx); }, { type: 'number', min: 1024, max: 65535 })) : null),
+        dbMeta && info.suggestion.copy_from ? check('Copy the data', !!spec.database.copy, (v) => { spec.database.copy = v; changed(ctx); },
+          `from ${info.suggestion.copy_from}, only while the new database has no tables; the original is only read`) : null,
         Object.entries(catalog.extras).map(([key, meta]) => check(meta.title, spec.extras[key], (v) => { spec.extras[key] = v; changed(ctx); }, meta.about)))),
 
       expo ? card('Phone', h('div', { class: 'stack' },
