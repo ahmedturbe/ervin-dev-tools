@@ -527,7 +527,7 @@ func runCopy(step CopyStep, infraDir string) int {
 			map[bool]string{true: "table", false: "tables"}[tables == 1]))
 		return 0
 	}
-	env := detect.ParseEnv(detect.ReadText(step.Source.EnvFile))
+	env := sourceSettings(step.Source.EnvFile)
 	engine := getEngine(false)
 	if !engine.OK {
 		say("✗ No container engine answers: " + engine.Detail)
@@ -714,6 +714,8 @@ func adopt(root string, found []*omap.Map) adoption {
 		case kind == "laravel" && !laravel:
 			laravel = true
 			a.laravel(app, path, folder)
+		case kind == "php":
+			a.php(app, path, folder, where)
 		case kind == "node" || kind == "nextjs":
 			nodeApps++
 			a.node(app, path, folder, where)
@@ -939,16 +941,7 @@ var nodeEnvFiles = []string{".env.development.local", ".env.local", ".env.develo
 
 // ReadNodeEnv is a Node app's settings from its env files, and the file each one comes from.
 func ReadNodeEnv(folder string) (map[string]string, map[string]string) {
-	values, from := map[string]string{}, map[string]string{}
-	for _, name := range nodeEnvFiles {
-		path := filepath.Join(folder, name)
-		for key, value := range detect.ParseEnv(detect.ReadText(path)) {
-			if _, ok := values[key]; !ok {
-				values[key], from[key] = value, path
-			}
-		}
-	}
-	return values, from
+	return readEnvFiles(folder, nodeEnvFiles)
 }
 
 var urlKinds = map[string]string{"postgres": "postgres", "postgresql": "postgres", "mysql": "mysql", "mysql2": "mysql",
@@ -1048,21 +1041,7 @@ func (a *adoption) node(app *omap.Map, path, folder, where string) {
 		}
 	}
 	if raw := env["DATABASE_URL"]; raw != "" && a.database == nil {
-		found, ok := parseDatabaseURL(raw)
-		switch {
-		case !ok:
-		case found.Kind == "sqlite":
-			a.database = omap.New("type", "none")
-			a.note("SQLite (DATABASE_URL in %s): the file stays in the project, so no database container.", envPath(from["DATABASE_URL"]))
-		default:
-			if source := sourceFromURL(raw, from["DATABASE_URL"]); source != nil {
-				a.useSource(source, envPath(from["DATABASE_URL"]), false)
-			} else {
-				a.database = omap.New("type", found.Kind, "version", databases[found.Kind].Versions[0], "port", a.freePort(databases[found.Kind].Port))
-				a.note("DATABASE_URL in %s points to %s, not to this computer: the stack gets its own, empty %s.",
-					envPath(from["DATABASE_URL"]), orText(found.Host, "another computer"), databases[found.Kind].Title)
-			}
-		}
+		a.databaseFromURL(raw, from["DATABASE_URL"], envPath(from["DATABASE_URL"]))
 	}
 	if redis, ok := parseRedisURL(env["REDIS_URL"]); ok && redis {
 		a.redis, a.env = true, true

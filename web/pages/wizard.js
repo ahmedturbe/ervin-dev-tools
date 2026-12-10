@@ -63,6 +63,7 @@
     if (type === 'expo' && spec.phone.target === 'none') spec.phone.target = 'android';
     if (type === 'laravel' && spec.database.type === 'none') spec.database = { type: 'postgres', version: '17' };
     if (type === 'laravel') spec.vite = true;
+    if (type === 'php' && spec.database.type === 'none') spec.database = { type: 'mariadb', version: '11.8' };
     changed(ctx, true);
   }
 

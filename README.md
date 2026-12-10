@@ -177,7 +177,8 @@ Any engine that answers the `docker` command works, and Podman too:
 
 Add a folder, empty or with code already in it, and open **Project setup**:
 
-- **Apps**, each in its own folder: a Laravel API (PHP 8.2–8.5, in a container), Next.js, any Node app, and a
+- **Apps**, each in its own folder: a Laravel API (PHP 8.2–8.5, in a container), a PHP site on Apache (plain PHP,
+  WordPress, Symfony: what XAMPP serves), Next.js, any Node app, and a
   React Native app (Expo or bare). Expo runs on the computer, because Metro has to reach the phone. For a new app the
   official installer fills the folder (`composer create-project laravel/laravel`, `create-next-app`,
   `create-expo-app`). For existing code the code stays as it is and its dependencies are installed.
@@ -210,6 +211,16 @@ For a folder with code, the form starts from what the apps' own files say, and t
   Laravel's (its password is read from the URL when the copy runs); `file:` (SQLite) stays in the project. Only
   an app whose env names a database gets one: a front end next to an API doesn't. Vite and Next.js are told to
   listen on `0.0.0.0`, so the computer reaches them, and npm scripts run in the app's container.
+- **PHP sites, instead of XAMPP:** plain PHP, WordPress, Symfony and other frameworks run on Apache with PHP
+  (`.htaccess` and mod_rewrite work), served from `public/` or `web/` when the front controller is there, as the
+  user who owns the files. PHP comes from `composer.json`; MariaDB is next to it, as in XAMPP.
+  - A site from XAMPP also answers at its old path (`localhost:8080/blog/` for `htdocs/blog`), so its `.htaccess`
+    and links keep working.
+  - **WordPress:** the database comes from `wp-config.php` and is copied. `wp-config.php` then reads the database
+    and the address from the container, with its own values as the fallback, so XAMPP still works; the old file
+    is kept as `wp-config.php.bak`. WP-CLI gives the copied site its new address everywhere in the database.
+  - **Symfony:** `DATABASE_URL` from `.env.dev.local`, `.env.dev`, `.env.local` and `.env`, with its own options
+    (`charset`, `serverVersion` set to the stack's). Doctrine's `_test` database is made for the tests.
 - **Ports** taken on this computer (by your own MySQL, say) are moved to the next free one.
 - **A bare React Native app** keeps its app id from `android/app/build.gradle`.
 - The app's own `.env` is not changed. The container gets only what `.env` can't know (the hosts, the ports, the

@@ -64,6 +64,9 @@ var apps = map[string]appKind{
 	"laravel": {"Laravel API", "backend", 8000, "container", []string{"8.4", "8.5", "8.3", "8.2"}, "PHP",
 		"PHP with Composer and the usual extensions, served by `php artisan serve`. A queue worker and the " +
 			"scheduler can run next to it.", "composer create-project laravel/laravel"},
+	"php": {"PHP site", "site", 8080, "container", []string{"8.4", "8.5", "8.3", "8.2"}, "PHP",
+		"Apache with PHP, the way XAMPP serves a site: .htaccess works. Plain PHP, WordPress, Symfony and other " +
+			"frameworks; MariaDB next to it, as in XAMPP.", "a first index.php"},
 	"nextjs": {"Next.js web", "web", 3000, "container", []string{"22", "24", "20"}, "Node", "Next.js dev server in a Node container.",
 		"create-next-app"},
 	"node": {"Node.js app", "api", 4000, "container", []string{"22", "24", "20"}, "Node",
@@ -73,7 +76,7 @@ var apps = map[string]appKind{
 			"Mac. It reaches the API as localhost through the phone's tunnels.", "create-expo-app"},
 }
 
-var appOrder = []string{"laravel", "nextjs", "node", "expo"}
+var appOrder = []string{"laravel", "php", "nextjs", "node", "expo"}
 
 type databaseKind struct {
 	Title    string   `json:"title"`
@@ -185,6 +188,8 @@ func DetectApp(folder string) string {
 		return "expo"
 	case deps["next"] != nil:
 		return "nextjs"
+	case isPHPSite(folder):
+		return "php"
 	case len(pkg) > 0:
 		return "node"
 	}
@@ -202,15 +207,17 @@ func firstVersion(kind string) string {
 func Suggest(root string) *omap.Map {
 	found := []*omap.Map{}
 	entries, _ := os.ReadDir(root)
+	rootKind := DetectApp(root)
 	for _, entry := range entries {
 		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") || detect.Skip[entry.Name()] {
 			continue
 		}
-		if kind := DetectApp(filepath.Join(root, entry.Name())); kind != "" {
+		// A PHP app's own folders (public/, wp-admin/) have an index.php too: they are part of it, not sites.
+		if kind := DetectApp(filepath.Join(root, entry.Name())); kind != "" && !(kind == "php" && (rootKind == "php" || rootKind == "laravel")) {
 			found = append(found, omap.New("type", kind, "folder", entry.Name(), "mode", "existing", "version", firstVersion(kind), "port", apps[kind].Port))
 		}
 	}
-	if kind := DetectApp(root); kind != "" {
+	if kind := rootKind; kind != "" {
 		found = append(found, omap.New("type", kind, "folder", ".", "mode", "existing", "version", firstVersion(kind), "port", apps[kind].Port))
 	}
 	portOf := func(app *omap.Map) int { port, _ := app.Get("port"); return port.(int) }
@@ -708,6 +715,7 @@ type Step struct {
 	Copy    *CopyStep  `json:"copy,omitempty"`
 	// keys set in an app's .env
 	EnvValues *EnvValues `json:"env_values,omitempty"`
+	WPConfig  string     `json:"wp_config,omitempty"` // a wp-config.php that is to read the container's settings
 }
 
 // Result is a plan: what the page previews and the job runs.
@@ -764,6 +772,14 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 			own, _ := ReadNodeEnv(app.Path)
 			found, _ := parseDatabaseURL(own["DATABASE_URL"])
 			wanted, kind = found.Database, found.Kind
+		case "php":
+			if isWordPress(app.Path) {
+				wanted, kind = wpSettings(wpConfigPath(app.Path))["DB_DATABASE"], "mysql"
+			} else {
+				own, _ := readEnvFiles(app.Path, symfonyEnvFiles)
+				found, _ := parseDatabaseURL(own["DATABASE_URL"])
+				wanted, kind = found.Database, found.Kind
+			}
 		default:
 			continue
 		}
@@ -775,6 +791,7 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 
 	// The database
 	testSteps := []Step{}           // the tests' own databases, made once the stack runs
+	afterCopy := []Step{}           // what the copied data needs (WordPress's new address)
 	viteApps := 0                   // Laravel apps with Vite so far: each gets its own port from 5173
 	var copyFrom, notCopied *Source // the database an existing app uses now; the same when its data is not copied
 	db := spec.Database
@@ -854,7 +871,7 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 	// The apps
 	apiPort, apiService := 0, ""
 	for _, app := range spec.Apps {
-		if app.Type == "laravel" || app.Type == "node" {
+		if app.Type == "laravel" || app.Type == "node" || app.Type == "php" {
 			apiPort, apiService = app.Port, app.Service
 			break
 		}
@@ -986,6 +1003,66 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 			}
 			if viteInstall {
 				steps = append(steps, install)
+			}
+		case "php":
+			extra, dir, wordpress, own, path := []string{}, "", false, map[string]string{}, ""
+			if app.Mode == "existing" {
+				extra, dir, wordpress, path = PHPExtensions(app.Path), docRoot(app.Path), isWordPress(app.Path), sitePath(app.Path)
+				own, _ = readEnvFiles(app.Path, symfonyEnvFiles)
+			}
+			files = append(files, File{Path: filepath.Join(infraDir, "docker", service, "Dockerfile"),
+				Content: dockerfilePHPSite(app.Version, extra, dir, dir != "", wordpress, path)})
+			appEnv := omap.New("HOME", "/tmp", "PORT", strconv.Itoa(app.Port))
+			mysqlFamily := dbService == "mysql" || dbService == "mariadb"
+			switch {
+			case wordpress && mysqlFamily:
+				appEnv.Update(omap.New("WORDPRESS_DB_HOST", dbService, "WORDPRESS_DB_NAME", "${DB_NAME}", "WORDPRESS_DB_USER", "${DB_USER}",
+					"WORDPRESS_DB_PASSWORD", "${DB_PASSWORD}", "WP_HOME", fmt.Sprintf("http://localhost:%d%s", app.Port, path)))
+				if config := wpConfigPath(app.Path); config != "" {
+					steps = append(steps, Step{Title: fmt.Sprintf("wp-config.php in %s reads the database and the address from the container", app.Folder),
+						WPConfig: config})
+					if source := sourceOf(wpSettings(config), config); copyFrom == nil && source != nil {
+						withContainer(source)
+						copyFrom = source
+					}
+				}
+				afterCopy = append(afterCopy, Step{Title: fmt.Sprintf("The copied WordPress gets its address http://localhost:%d%s (WP-CLI)", app.Port, path),
+					Compose: []string{"exec", "-T", service, "sh", "-c", wpAddress}})
+			case own["DATABASE_URL"] != "" && dbURL != "":
+				_, from := readEnvFiles(app.Path, symfonyEnvFiles)
+				appEnv.Set("DATABASE_URL", doctrineURL(dbURL, own["DATABASE_URL"], db))
+				if source := sourceFromURL(own["DATABASE_URL"], from["DATABASE_URL"]); copyFrom == nil && source != nil {
+					withContainer(source)
+					copyFrom = source
+				}
+				stackName := resolved(map[bool]string{true: "${POSTGRES_DB}", false: "${DB_NAME}"}[dbService == "postgres"], env)
+				if strings.Contains(detect.ReadText(filepath.Join(app.Path, "config", "packages", "doctrine.yaml")), "dbname_suffix") {
+					// Doctrine's test settings add _test to the name: the tests get a database of their own.
+					testSteps = append(testSteps, testDatabaseStep(dbService, db.Type, stackName+"_test"))
+				} else if file := testEnvWith(app.Path, "DATABASE_URL"); file != "" {
+					warnings = append(warnings, fmt.Sprintf("%s/%s sets DATABASE_URL for the tests, but in the container the stack's wins: "+
+						"tests run there would use the development database.", app.Folder, file))
+				}
+			case dbService != "":
+				for _, key := range dbEnv.Keys() {
+					if value, _ := dbEnv.Get(key); key != "DB_CONNECTION" {
+						appEnv.Set(key, value)
+					}
+				}
+			}
+			entry := omap.New("build", omap.New("context", "./docker/"+service), "image", fmt.Sprintf("%s-%s:dev", name, service)).Update(user).
+				Update(omap.New("restart", "unless-stopped", "working_dir", "/app", "volumes", list(fromInfra+":/app"), "environment", appEnv,
+					"ports", list(fmt.Sprintf("127.0.0.1:%d:%d", app.Port, app.Port))))
+			if healthy.Len() > 0 {
+				entry.Set("depends_on", healthy)
+			}
+			services.Set(service, entry)
+			build := Step{Title: fmt.Sprintf("Build the PHP %s image for %s", app.Version, app.Folder), Compose: []string{"build", service}}
+			switch {
+			case app.Mode == "new":
+				files = append(files, File{Path: filepath.Join(app.Path, "index.php"), Content: phpStarter})
+			case plat.Exists(filepath.Join(app.Path, "composer.json")) && !isDir(filepath.Join(app.Path, "vendor")):
+				steps = append(steps, build, Step{Title: "composer install in " + app.Folder, Compose: []string{"run", "--rm", "--no-deps", service, "composer", "install"}})
 			}
 		case "nextjs", "node":
 			appEnv := omap.New("HOME", "/tmp", "PORT", strconv.Itoa(app.Port))
@@ -1137,6 +1214,7 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 			steps = append(steps, Step{Title: title, Copy: &copy})
 		}
 		steps = append(steps, testSteps...)
+		steps = append(steps, afterCopy...)
 		for _, app := range spec.Apps {
 			if app.Type == "laravel" && app.Mode == "new" && dbService != "" {
 				steps = append(steps, Step{Title: fmt.Sprintf("Laravel's tables in the %s database (artisan migrate)", databases[db.Type].Title),
@@ -1148,7 +1226,7 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 	// The project's own settings for this tool
 	tunnelSet := map[int]bool{}
 	for _, app := range spec.Apps {
-		if app.Type == "laravel" || app.Type == "node" || app.Type == "nextjs" {
+		if app.Type == "laravel" || app.Type == "php" || app.Type == "node" || app.Type == "nextjs" {
 			tunnelSet[app.Port] = true
 		}
 	}
@@ -1176,12 +1254,16 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 	}
 	links := []any{}
 	for _, app := range spec.Apps {
-		if app.Type == "laravel" || app.Type == "node" || app.Type == "nextjs" {
+		if app.Type == "laravel" || app.Type == "php" || app.Type == "node" || app.Type == "nextjs" {
 			label := fmt.Sprintf("%s (%s)", apps[app.Type].Title, app.Folder)
 			if app.Folder == "." {
 				label = apps[app.Type].Title
 			}
-			links = append(links, omap.New("label", label, "url", fmt.Sprintf("http://localhost:%d", app.Port)))
+			url := fmt.Sprintf("http://localhost:%d", app.Port)
+			if app.Type == "php" && app.Mode == "existing" && isWordPress(app.Path) {
+				url += sitePath(app.Path) // WordPress sends the others there
+			}
+			links = append(links, omap.New("label", label, "url", url))
 		}
 	}
 	if spec.Extras["mailpit"] {
@@ -1337,6 +1419,9 @@ func Public(result Result) map[string]any {
 			}
 			command = strings.Join(shown, " ")
 			where = rel(filepath.Dir(step.EnvValues.Path), result.Root)
+		case step.WPConfig != "":
+			command = "DB_NAME, DB_USER, DB_PASSWORD, DB_HOST: getenv('WORDPRESS_…') ?: the old value; WP_HOME and WP_SITEURL from getenv('WP_HOME')"
+			where = rel(filepath.Dir(step.WPConfig), result.Root)
 		case step.Copy != nil:
 			command = fmt.Sprintf("docker %s | docker compose %s", strings.Join(step.Copy.Dump, " "), strings.Join(step.Copy.Load, " "))
 			where = rel(result.InfraDir, result.Root)
@@ -1494,6 +1579,19 @@ func Run(result Result) int {
 				return 1
 			}
 			say(fmt.Sprintf("  %d line(s) set", changed))
+			continue
+		}
+		if step.WPConfig != "" {
+			changed, err := patchWPConfig(step.WPConfig)
+			if err != nil {
+				say("✗ " + err.Error())
+				return 1
+			}
+			if changed == 0 {
+				say("  it reads them already")
+			} else {
+				say(fmt.Sprintf("  %d setting(s) changed; the old file is wp-config.php.bak", changed))
+			}
 			continue
 		}
 		if step.Copy != nil {
