@@ -187,7 +187,8 @@ func TestTwoFoundAppsOfOneKindGetDifferentPorts(t *testing.T) {
 
 func TestAFullStack(t *testing.T) {
 	root := quiet(t)
-	files := filesOf(mustPlan(t, full(), root))
+	result := mustPlan(t, full(), root)
+	files := filesOf(result)
 	names := []string{}
 	for name := range files {
 		names = append(names, name)
@@ -198,12 +199,28 @@ func TestAFullStack(t *testing.T) {
 	}
 	text := files["infra/compose.yaml"].Content
 	for _, line := range []string{"name: shop", `"127.0.0.1:8000:8000"`, `"../backend:/app"`, `"../web:/app"`, "condition: service_healthy",
-		"DB_HOST: postgres", "REDIS_HOST: redis", "MAIL_HOST: mailpit", `"php artisan queue:work --tries=3"`,
+		`"php artisan queue:work --tries=3"`,
 		`API_INTERNAL_URL: "http://backend:8000"`, `"postgres_data:/var/lib/postgresql/data"`,
 		// not `artisan serve`: it drops the settings above and the app would fall back to its own .env
 		`"cd public && exec php -S 0.0.0.0:8000 ../vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php"`} {
 		if !strings.Contains(text, line) {
 			t.Errorf("compose.yaml lacks %s", line)
+		}
+	}
+	// The new Laravel app gets the stack's settings in its own .env, so its tests keep phpunit.xml's database.
+	if strings.Contains(text, "DB_") || strings.Contains(text, "REDIS_HOST") || strings.Contains(text, "MAIL_") {
+		t.Errorf("settings in the container's environment win over phpunit.xml:\n%s", text)
+	}
+	var settings string
+	for _, step := range Public(result)["steps"].([]map[string]any) {
+		if strings.Contains(step["title"].(string), "backend/.env") {
+			settings = step["command"].(string)
+		}
+	}
+	for _, words := range []string{"DB_CONNECTION=pgsql DB_HOST=postgres DB_PORT=5432 DB_DATABASE=shop DB_USERNAME=shop DB_PASSWORD=••••••••",
+		"REDIS_HOST=redis", "CACHE_STORE=redis", "MAIL_HOST=mailpit", "APP_URL=http://localhost:8000"} {
+		if !strings.Contains(settings, words) {
+			t.Errorf("the .env step %q lacks %q", settings, words)
 		}
 	}
 	if strings.Contains(strings.ReplaceAll(strings.Split(text, "volumes:\n  postgres_data")[0], "/app", ""), "app:") {
@@ -333,9 +350,13 @@ func TestPostgres18MountsItsNewDataFolder(t *testing.T) {
 
 func TestMySQLWiresTheApps(t *testing.T) {
 	root := quiet(t)
-	text := filesOf(mustPlan(t, form(`{"name": "blog", "apps": [{"type": "laravel", "folder": "api"}, {"type": "node", "folder": "worker"}],
-		"database": {"type": "mariadb"}}`), root))["infra/compose.yaml"].Content
-	for _, line := range []string{"DB_CONNECTION: mariadb", `DATABASE_URL: "mysql://${DB_USER}:${DB_PASSWORD}@mariadb:3306/${DB_NAME}"`, `"mariadb_data:/var/lib/mysql"`} {
+	result := mustPlan(t, form(`{"name": "blog", "apps": [{"type": "laravel", "folder": "api"}, {"type": "node", "folder": "worker"}],
+		"database": {"type": "mariadb"}}`), root)
+	if !slices.ContainsFunc(commandsOf(result), func(c string) bool { return strings.Contains(c, "DB_CONNECTION=mariadb DB_HOST=mariadb") }) {
+		t.Errorf("steps %v", commandsOf(result))
+	}
+	text := filesOf(result)["infra/compose.yaml"].Content
+	for _, line := range []string{`DATABASE_URL: "mysql://${DB_USER}:${DB_PASSWORD}@mariadb:3306/${DB_NAME}"`, `"mariadb_data:/var/lib/mysql"`} {
 		if !strings.Contains(text, line) {
 			t.Errorf("compose.yaml lacks %s", line)
 		}

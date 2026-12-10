@@ -5,9 +5,12 @@ package blueprint
 import (
 	"encoding/json"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ahmedturbe/ervin-dev-tools/internal/detect"
 )
 
 // suggestion is Suggest's answer as the page gets it.
@@ -99,8 +102,14 @@ func TestAnExistingLaravelAppIsReadFromItsOwnFiles(t *testing.T) {
 		t.Errorf("Dockerfile:\n%s", dockerfile)
 	}
 	compose := files["infra/compose.yaml"].Content
-	if !strings.Contains(compose, "DB_CONNECTION: mysql") || !strings.Contains(compose, `"127.0.0.1:3307:3306"`) {
+	// The app keeps its own .env: the container gets only the way to the stack, the database keeps the app's name.
+	if !strings.Contains(compose, "DB_HOST: mysql") || !strings.Contains(compose, `DB_USERNAME: "${DB_USER}"`) ||
+		strings.Contains(compose, "DB_CONNECTION") || strings.Contains(compose, "DB_DATABASE") || strings.Contains(compose, "APP_URL") ||
+		strings.Contains(compose, "QUEUE_CONNECTION") || !strings.Contains(compose, `"127.0.0.1:3307:3306"`) {
 		t.Errorf("compose.yaml:\n%s", compose)
+	}
+	if !strings.Contains(files["infra/.env"].Content, "DB_NAME=shop_l13\n") {
+		t.Errorf("infra/.env:\n%s", files["infra/.env"].Content)
 	}
 	var copy *CopyStep
 	for _, step := range result.Steps {
@@ -158,13 +167,13 @@ func TestSQLiteStaysInTheProject(t *testing.T) {
 		t.Errorf("database %v", db)
 	}
 	result := mustPlan(t, s, root)
-	if compose := filesOf(result)["infra/compose.yaml"].Content; !strings.Contains(compose, "DB_DATABASE: /app/database/database.sqlite") ||
-		strings.Contains(compose, "DB_CONNECTION") {
-		t.Errorf("compose.yaml:\n%s", compose)
+	compose := filesOf(result)["infra/compose.yaml"].Content
+	if runtime.GOOS != "windows" && !strings.Contains(compose, `"..:`+filepath.ToSlash(root)+`"`) || strings.Contains(compose, "DB_") {
+		t.Errorf("the full path is the same file through a second mount, and DB_DATABASE stays the app's own:\n%s", compose)
 	}
 
 	write(t, root, ".env", "DB_CONNECTION=sqlite\nDB_DATABASE="+filepath.Join(filepath.Dir(root), "else.sqlite")+"\n") // a full path on every system
-	if result := mustPlan(t, s, root); !slices.ContainsFunc(result.Warnings, func(w string) bool { return strings.Contains(w, "outside") }) {
+	if result := mustPlan(t, s, root); !slices.ContainsFunc(result.Warnings, func(w string) bool { return strings.Contains(w, "can't be seen") }) {
 		t.Errorf("warnings %v", result.Warnings)
 	}
 }
@@ -279,5 +288,55 @@ func TestASecondSetupShowsThePortsOfTheStackItMade(t *testing.T) {
 	}
 	if settings := filesOf(result)[".edt.json"].Content; !strings.Contains(settings, `"label": "Laravel API"`) {
 		t.Errorf(".edt.json:\n%s", settings)
+	}
+}
+
+func TestTheTestsKeepTheirOwnDatabase(t *testing.T) {
+	root := quiet(t)
+	localServer(t, "8.4.3", 3306)
+	write(t, root, "composer.json", `{"require": {"laravel/framework": "^13.0"}}`)
+	write(t, root, ".env", "DB_CONNECTION=mysql\nDB_HOST=127.0.0.1\nDB_DATABASE=tefsir\nDB_USERNAME=root\nDB_PASSWORD=x\nMAIL_MAILER=log\n")
+	write(t, root, "phpunit.xml", `<phpunit><php>
+		<env name="APP_ENV" value="testing"/>
+		<!-- <env name="DB_DATABASE" value=":memory:"/> -->
+		<env name="DB_CONNECTION" value="mysql"/>
+		<env name="DB_DATABASE" value="tefsir-lokalno-test"/>
+		<env name="MAIL_MAILER" value="array"/>
+	</php></phpunit>`)
+	s := suggestion(t, root)
+	result := mustPlan(t, s, root)
+	steps := commandsOf(result)
+	if !slices.ContainsFunc(steps, func(c string) bool {
+		return strings.Contains(c, "exec -T -e TEST_DB=tefsir-lokalno-test mysql sh -c") && strings.Contains(c, "GRANT ALL ON")
+	}) {
+		t.Errorf("no test database: %v", steps)
+	}
+	if len(result.Warnings) > 0 {
+		t.Errorf("warnings %v", result.Warnings)
+	}
+
+	// Mailpit sets MAIL_MAILER in the container, which phpunit.xml sets for the tests too: the page says so.
+	s["extras"].(map[string]any)["mailpit"] = true
+	if result := mustPlan(t, s, root); !slices.ContainsFunc(result.Warnings, func(w string) bool { return strings.Contains(w, "phpunit.xml sets MAIL_MAILER") }) {
+		t.Errorf("warnings %v", result.Warnings)
+	}
+
+	// Tests in SQLite (Laravel's own default) need nothing from the stack.
+	write(t, root, "phpunit.xml", `<phpunit><php><env name="DB_CONNECTION" value="sqlite"/><env name="DB_DATABASE" value=":memory:"/></php></phpunit>`)
+	if steps := commandsOf(mustPlan(t, suggestion(t, root), root)); slices.ContainsFunc(steps, func(c string) bool { return strings.Contains(c, "TEST_DB") }) {
+		t.Errorf("steps %v", steps)
+	}
+}
+
+func TestSetEnvValuesFillsLaravelsEnv(t *testing.T) {
+	root := t.TempDir()
+	path := write(t, root, ".env", "APP_NAME=Laravel\nDB_CONNECTION=sqlite\n# DB_HOST=127.0.0.1\n# DB_PORT=3306\n")
+	changed, err := SetEnvValues(path, [][2]string{{"DB_CONNECTION", "pgsql"}, {"DB_HOST", "postgres"}, {"DB_PORT", "5432"}, {"REDIS_HOST", "redis"}})
+	text := detect.ReadText(path)
+	if err != nil || changed != 4 || text != "APP_NAME=Laravel\nDB_CONNECTION=pgsql\nDB_HOST=postgres\nDB_PORT=5432\nREDIS_HOST=redis\n" {
+		t.Errorf("%d %v\n%s", changed, err, text)
+	}
+	if again, _ := SetEnvValues(path, [][2]string{{"DB_HOST", "postgres"}}); again != 0 {
+		t.Error("a second run changes nothing")
 	}
 }

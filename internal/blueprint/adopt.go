@@ -435,19 +435,6 @@ func isExpo(folder string) bool {
 	return object(pkg["dependencies"])["expo"] != nil || object(pkg["devDependencies"])["expo"] != nil
 }
 
-// sqliteInContainer is where the container sees the app's SQLite file: an absolute path on this computer inside the
-// app's folder becomes the same file under /app. ok is false for a file outside the folder.
-func sqliteInContainer(appPath, file string) (string, bool) {
-	if file == "" || !filepath.IsAbs(file) {
-		return "", true
-	}
-	inside, err := filepath.Rel(appPath, file)
-	if err != nil || inside == ".." || strings.HasPrefix(inside, ".."+string(filepath.Separator)) {
-		return "", false
-	}
-	return "/app/" + filepath.ToSlash(inside), true
-}
-
 // Copying the data ---------------------------------------------------------------------------------------------------
 
 // CopyStep moves a database on this computer into the stack's: a dump in a throwaway container of the database's
@@ -810,12 +797,13 @@ func (a *adoption) laravel(app *omap.Map, path, folder string) {
 	}
 }
 
-// ownSettings fits an existing Laravel app's own .env to the stack: a SQLite file given with its full path on this
-// computer is the same file under /app in the container. The warnings say what the container can't reach.
-func ownSettings(app App, own map[string]string, spec Spec, dbService string, settings *omap.Map) []string {
-	warnings := []string{}
+// ownSettings fits the stack to an existing Laravel app's own .env: a SQLite file given with its full path on this
+// computer is reached through a second mount of the app's folder at that path. The warnings say what the container
+// can't reach.
+func ownSettings(app App, own map[string]string, spec Spec, dbService, fromInfra string) ([]string, []any) {
+	warnings, mounts := []string{}, []any{}
 	if own == nil {
-		return warnings
+		return warnings, mounts
 	}
 	where := app.Folder + "/.env"
 	if app.Folder == "." {
@@ -825,12 +813,12 @@ func ownSettings(app App, own map[string]string, spec Spec, dbService string, se
 	switch {
 	case dbService != "":
 	case connection == "sqlite":
-		path, ok := sqliteInContainer(app.Path, own["DB_DATABASE"])
+		mount, ok := sqliteMount(app.Path, fromInfra, own["DB_DATABASE"])
 		if !ok {
-			warnings = append(warnings, fmt.Sprintf("The SQLite file %s is outside %s, so the container can't see it: move it into the app's database folder.",
-				own["DB_DATABASE"], app.Folder))
-		} else if path != "" {
-			settings.Set("DB_DATABASE", path)
+			warnings = append(warnings, fmt.Sprintf("The SQLite file %s can't be seen from the container: give it as database/database.sqlite "+
+				"(or leave DB_DATABASE out) in %s.", own["DB_DATABASE"], where))
+		} else if mount != "" {
+			mounts = append(mounts, mount)
 		}
 	case slices.Contains([]string{"mysql", "mariadb", "pgsql"}, connection) && slices.Contains(localHosts, strings.ToLower(own["DB_HOST"])):
 		warnings = append(warnings, fmt.Sprintf("%s uses a database on this computer, which the container can't reach: choose a database "+
@@ -839,7 +827,7 @@ func ownSettings(app App, own map[string]string, spec Spec, dbService string, se
 	if usesRedis(own) && !spec.Extras["redis"] {
 		warnings = append(warnings, fmt.Sprintf("%s uses Redis: tick Redis, or the app in the container won't find it.", where))
 	}
-	return warnings
+	return warnings, mounts
 }
 
 // emptyDatabaseHint: an existing Laravel app got a new, empty database, and its migrations are the developer's call.

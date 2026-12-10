@@ -700,6 +700,8 @@ type Step struct {
 	EnvKey  *EnvKey    `json:"env_key,omitempty"`
 	AppID   *AppIDStep `json:"app_id,omitempty"`
 	Copy    *CopyStep  `json:"copy,omitempty"`
+	// keys set in an app's .env
+	EnvValues *EnvValues `json:"env_values,omitempty"`
 }
 
 // Result is a plan: what the page previews and the job runs.
@@ -740,15 +742,28 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 	}
 	underscored := strings.ReplaceAll(name, "-", "_")
 	fixed := func(value string) func() string { return func() string { return value } }
+	// An existing Laravel app keeps its own .env: the stack's database gets the name it asks for.
+	dbName := underscored
+	for _, app := range spec.Apps {
+		if app.Type == "laravel" && app.Mode == "existing" {
+			own, _ := readAppEnv(app.Path)
+			if wanted := own["DB_DATABASE"]; wanted != "" && sameFamily(connectionKind(own["DB_CONNECTION"]), spec.Database.Type) &&
+				!strings.ContainsAny(wanted, "`'\"\\$/ ") {
+				dbName = wanted
+			}
+			break
+		}
+	}
 
 	// The database
+	testSteps := []Step{}           // the tests' own databases, made once the stack runs
 	var copyFrom, notCopied *Source // the database an existing app uses now; the same when its data is not copied
 	db := spec.Database
 	dbService, dbEnv, dbURL := "", &omap.Map{}, ""
 	switch db.Type {
 	case "postgres", "postgis":
 		dbService = "postgres"
-		env.Set("POSTGRES_DB", old("POSTGRES_DB", fixed(underscored)))
+		env.Set("POSTGRES_DB", old("POSTGRES_DB", fixed(dbName)))
 		env.Set("POSTGRES_USER", old("POSTGRES_USER", fixed(underscored)))
 		env.Set("POSTGRES_PASSWORD", old("POSTGRES_PASSWORD", password))
 		image := "postgres:" + db.Version
@@ -773,7 +788,7 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 		}
 	case "mysql", "mariadb":
 		dbService = db.Type
-		env.Set("DB_NAME", old("DB_NAME", fixed(underscored)))
+		env.Set("DB_NAME", old("DB_NAME", fixed(dbName)))
 		env.Set("DB_USER", old("DB_USER", fixed(underscored)))
 		env.Set("DB_PASSWORD", old("DB_PASSWORD", password))
 		env.Set("DB_ROOT_PASSWORD", old("DB_ROOT_PASSWORD", password))
@@ -836,27 +851,59 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 				extra = PHPExtensions(app.Path)
 			}
 			files = append(files, File{Path: filepath.Join(infraDir, "docker", service, "Dockerfile"), Content: dockerfileLaravel(app.Version, extra)})
-			appEnv := omap.New("HOME", "/tmp", "APP_URL", fmt.Sprintf("http://localhost:%d", app.Port), "PHP_CLI_SERVER_WORKERS", "4").Update(dbEnv)
+			// What the app needs to use the stack. A new app gets it all in its own .env (see settings.go); the
+			// container's environment has only what an existing app's .env can't know: the hosts, ports and the
+			// stack's user.
+			wanted := omap.New("APP_URL", fmt.Sprintf("http://localhost:%d", app.Port)).Update(dbEnv)
+			if spec.Extras["redis"] {
+				wanted.Update(omap.New("REDIS_HOST", "redis", "REDIS_PORT", "6379", "CACHE_STORE", "redis", "QUEUE_CONNECTION", "redis"))
+			}
+			if spec.Extras["mailpit"] {
+				wanted.Update(omap.New("MAIL_MAILER", "smtp", "MAIL_HOST", "mailpit", "MAIL_PORT", "1025"))
+			}
+			if spec.Extras["minio"] {
+				wanted.Update(omap.New("AWS_ENDPOINT", "http://minio:9000", "AWS_USE_PATH_STYLE_ENDPOINT", "true",
+					"AWS_ACCESS_KEY_ID", "${MINIO_ROOT_USER}", "AWS_SECRET_ACCESS_KEY", "${MINIO_ROOT_PASSWORD}"))
+			}
+			appEnv := omap.New("HOME", "/tmp", "PHP_CLI_SERVER_WORKERS", "4")
+			volumes := list(fromInfra + ":/app")
+			var own map[string]string
 			if app.Mode == "existing" {
-				own, ownFile := readAppEnv(app.Path)
-				warnings = append(warnings, ownSettings(app, own, spec, dbService, appEnv)...)
+				var ownFile string
+				own, ownFile = readAppEnv(app.Path)
+				for _, key := range wanted.Keys() {
+					value, _ := wanted.Get(key)
+					switch {
+					case key == "APP_URL", key == "CACHE_STORE", key == "QUEUE_CONNECTION":
+						// the app's own choice stays: Redis is only offered when .env uses it
+					case key == "DB_CONNECTION" && sameFamily(connectionKind(own["DB_CONNECTION"]), db.Type):
+					case key == "DB_DATABASE" && own["DB_DATABASE"] == resolved(fmt.Sprint(value), env):
+					default:
+						appEnv.Set(key, value)
+					}
+				}
+				more, mounts := ownSettings(app, own, spec, dbService, fromInfra)
+				warnings = append(warnings, more...)
+				volumes = append(volumes, mounts...)
+				if dbService != "" && own["DB_DATABASE"] != "" && sameFamily(connectionKind(own["DB_CONNECTION"]), db.Type) {
+					if stackName := resolved(map[bool]string{true: "${POSTGRES_DB}", false: "${DB_NAME}"}[dbService == "postgres"], env); stackName != own["DB_DATABASE"] {
+						warnings = append(warnings, fmt.Sprintf("infra/.env names the stack's database %s, but the app's .env asks for %s: "+
+							"the app won't find its tables. Set the same name in both before the stack is made.", stackName, own["DB_DATABASE"]))
+					}
+				}
+				warnings = append(warnings, collisions(app, appEnv)...)
 				if source := sourceOf(own, filepath.Join(app.Path, ownFile)); copyFrom == nil && source != nil && ownFile == ".env" {
 					withContainer(source)
 					copyFrom = source
 				}
 			}
-			if spec.Extras["redis"] {
-				appEnv.Update(omap.New("REDIS_HOST", "redis", "REDIS_PORT", "6379", "CACHE_STORE", "redis", "QUEUE_CONNECTION", "redis"))
-			}
-			if spec.Extras["mailpit"] {
-				appEnv.Update(omap.New("MAIL_MAILER", "smtp", "MAIL_HOST", "mailpit", "MAIL_PORT", "1025"))
-			}
-			if spec.Extras["minio"] {
-				appEnv.Update(omap.New("AWS_ENDPOINT", "http://minio:9000", "AWS_USE_PATH_STYLE_ENDPOINT", "true",
-					"AWS_ACCESS_KEY_ID", "${MINIO_ROOT_USER}", "AWS_SECRET_ACCESS_KEY", "${MINIO_ROOT_PASSWORD}"))
+			if dbService != "" {
+				if name := testDatabase(app.Path, own, db.Type, resolved(map[bool]string{true: "${POSTGRES_DB}", false: "${DB_NAME}"}[dbService == "postgres"], env)); name != "" {
+					testSteps = append(testSteps, testDatabaseStep(dbService, db.Type, name))
+				}
 			}
 			base := omap.New("build", omap.New("context", "./docker/"+service), "image", fmt.Sprintf("%s-%s:dev", name, service)).Update(user).
-				Update(omap.New("working_dir", "/app", "volumes", list(fromInfra+":/app"), "environment", appEnv))
+				Update(omap.New("working_dir", "/app", "volumes", volumes, "environment", appEnv))
 			// PHP's own server with Laravel's router, which is what `artisan serve` runs; called directly because
 			// `artisan serve` hides the settings above from it and the app would read only backend/.env.
 			main := base.Clone().Update(omap.New("restart", "unless-stopped",
@@ -876,8 +923,15 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 			}
 			build := Step{Title: fmt.Sprintf("Build the PHP %s image for %s", app.Version, app.Folder), Compose: []string{"build", service}}
 			if app.Mode == "new" {
+				pairs := [][2]string{}
+				for _, key := range wanted.Keys() {
+					value, _ := wanted.Get(key)
+					pairs = append(pairs, [2]string{key, resolved(fmt.Sprint(value), env)})
+				}
 				steps = append(steps, build, Step{Title: fmt.Sprintf("New Laravel app in %s (composer create-project)", app.Folder), IfEmpty: app.Path,
-					Compose: []string{"run", "--rm", "--no-deps", service, "composer", "create-project", "--prefer-dist", "laravel/laravel", "."}})
+					Compose: []string{"run", "--rm", "--no-deps", service, "composer", "create-project", "--prefer-dist", "laravel/laravel", "."}},
+					Step{Title: fmt.Sprintf("The stack's settings in %s/.env (the tests keep phpunit.xml's own)", app.Folder),
+						EnvValues: &EnvValues{filepath.Join(app.Path, ".env"), pairs}})
 			} else if !isDir(filepath.Join(app.Path, "vendor")) {
 				steps = append(steps, build, Step{Title: "composer install in " + app.Folder, Compose: []string{"run", "--rm", "--no-deps", service, "composer", "install"}})
 			}
@@ -1002,6 +1056,7 @@ func Build(spec Spec, root string, existingEnv map[string]string) Result {
 			}
 			steps = append(steps, Step{Title: title, Copy: &copy})
 		}
+		steps = append(steps, testSteps...)
 		for _, app := range spec.Apps {
 			if app.Type == "laravel" && app.Mode == "new" && dbService != "" {
 				steps = append(steps, Step{Title: fmt.Sprintf("Laravel's tables in the %s database (artisan migrate)", databases[db.Type].Title),
@@ -1174,6 +1229,17 @@ func Public(result Result) map[string]any {
 		case step.Argv != nil:
 			command = strings.Join(append([]string{filepath.Base(step.Argv[0])}, step.Argv[1:]...), " ")
 			where = rel(step.Cwd, result.Root)
+		case step.EnvValues != nil:
+			shown := []string{}
+			for _, pair := range step.EnvValues.Values {
+				value := pair[1]
+				if strings.Contains(pair[0], "PASSWORD") || strings.Contains(pair[0], "SECRET") {
+					value = "••••••••"
+				}
+				shown = append(shown, pair[0]+"="+value)
+			}
+			command = strings.Join(shown, " ")
+			where = rel(filepath.Dir(step.EnvValues.Path), result.Root)
 		case step.Copy != nil:
 			command = fmt.Sprintf("docker %s | docker compose %s", strings.Join(step.Copy.Dump, " "), strings.Join(step.Copy.Load, " "))
 			where = rel(result.InfraDir, result.Root)
@@ -1314,6 +1380,15 @@ func Run(result Result) int {
 		say(fmt.Sprintf("\n── %d/%d %s", i+2, total, step.Title))
 		if step.IfEmpty != "" && hasFiles(step.IfEmpty) {
 			say("  skipped: the folder already has files (made by an earlier run?)")
+			continue
+		}
+		if step.EnvValues != nil {
+			changed, err := SetEnvValues(step.EnvValues.Path, step.EnvValues.Values)
+			if err != nil {
+				say("✗ " + err.Error())
+				return 1
+			}
+			say(fmt.Sprintf("  %d line(s) set", changed))
 			continue
 		}
 		if step.Copy != nil {

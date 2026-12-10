@@ -5,8 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 
 	"github.com/ahmedturbe/ervin-dev-tools/internal/api"
+	"github.com/ahmedturbe/ervin-dev-tools/internal/compose"
 	"github.com/ahmedturbe/ervin-dev-tools/internal/config"
 	"github.com/ahmedturbe/ervin-dev-tools/internal/jobs"
 	"github.com/ahmedturbe/ervin-dev-tools/internal/plat"
@@ -27,7 +29,7 @@ var longRunning = regexp.MustCompile(`(?i)\b(dev|start|serve|watch|preview|story
 // a database.
 var risky = regexp.MustCompile(`(?i)down\s+(-\w*v\b|--volumes)|volume\s+(rm|prune)|system\s+prune|migrate:(fresh|reset|refresh|rollback)|db:(wipe|seed)|` +
 	`\bseed(er|ers|ing)?\b|demo:refresh|\bmigrate\b|\bimport\b|:import\b|\btruncate\b|\bdrop\b|\brm\s+-\w*[rf]|prisma\s+(migrate\s+reset|db\s+push)|` +
-	`\bflush(all|db)?\b|\breset\b|\bwipe\b|\bfresh\b|\bpurge\b|\bdestroy\b|\bclean\b|\bdeploy\b|\bpublish\b|\brelease\b`)
+	`\bflush(all|db)?\b|\breset\b|\bwipe\b|\bfresh\b|\bpurge\b|\bdestroy\b|\bclean\b|\bdeploy\b|\bpublish\b|\brelease\b|key:generate`)
 
 // Risk is the first words that make a script risky, "" when there are none.
 func Risk(texts ...string) string {
@@ -174,6 +176,50 @@ func pyRepr(value any) string {
 
 func taskRisk(t task) string { return Risk(t.Name, commandText(t.Command), t.Recipe) }
 
+// serves: a script that starts the app's own servers (`composer dev`), which a stack already runs.
+var serves = regexp.MustCompile(`artisan (serve|dev)\b|\bconcurrently\b|\bmultiplex\b`)
+
+// containerFor finds the service of the project's stacks that has the folder as its code (a bind mount), the folder
+// it sees it at, and whether it runs; "" when the folder's PHP runs on this computer. A service that publishes a
+// port (the app itself, not its queue worker) comes first.
+func containerFor(p *project.Project, folder string) (dir, service, target string, running bool) {
+	if !compose.GetEngine(false).OK {
+		return
+	}
+	for _, stack := range p.Facts().Compose {
+		data, _ := compose.Config(stack.Dir.Dir)
+		services, _ := data["services"].(map[string]any)
+		names := make([]string, 0, len(services))
+		for name := range services {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		best, bestTarget, bestPorts := "", "", false
+		for _, name := range names {
+			entry, _ := services[name].(map[string]any)
+			volumes, _ := entry["volumes"].([]any)
+			for _, item := range volumes {
+				volume, _ := item.(map[string]any)
+				source, _ := volume["source"].(string)
+				mount, _ := volume["target"].(string)
+				if volume["type"] != "bind" || source == "" || filepath.Clean(source) != filepath.Clean(folder) {
+					continue
+				}
+				ports, _ := entry["ports"].([]any)
+				if best == "" || (len(ports) > 0 && !bestPorts) {
+					best, bestTarget, bestPorts = name, mount, len(ports) > 0
+				}
+				break
+			}
+		}
+		if best != "" {
+			states, _ := compose.Ps(stack.Dir.Dir)
+			return stack.Dir.Dir, best, bestTarget, states[best].State == "running"
+		}
+	}
+	return
+}
+
 func taskArgv(group taskGroup, t task, p *project.Project) ([]string, string, error) {
 	switch group.Kind {
 	case "node":
@@ -186,6 +232,18 @@ func taskArgv(group taskGroup, t task, p *project.Project) ([]string, string, er
 		}
 		return []string{tool, "run", t.Name}, group.Dir, nil
 	case "composer":
+		if dir, service, target, running := containerFor(p, group.Dir); service != "" {
+			// The app runs in the stack: its scripts too, with the container's PHP and the stack's database.
+			if serves.MatchString(commandText(t.Command)) {
+				return nil, "", api.Fail("“%s” starts the app's servers, and in this project the stack runs them: the app, "+
+					"its queue worker and the rest are on the Containers page. Vite runs with “npm run dev”.", t.Name)
+			}
+			how := []string{"run", "--rm", "-T", "-w", target, service}
+			if running {
+				how = []string{"exec", "-T", "-w", target, service}
+			}
+			return compose.Argv(append(how, "composer", "run-script", t.Name)...), dir, nil
+		}
 		tool := plat.Which("composer")
 		if tool == "" {
 			return nil, "", api.Fail("Composer is not installed on this computer. If PHP runs in a container, use its shell on the Containers page.")

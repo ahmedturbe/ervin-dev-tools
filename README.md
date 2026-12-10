@@ -206,8 +206,15 @@ For a folder with code, the form starts from what the apps' own files say, and t
   original is only read. SQLite stays in the project, with no database container.
 - **Ports** taken on this computer (by your own MySQL, say) are moved to the next free one.
 - **A bare React Native app** keeps its app id from `android/app/build.gradle`.
-- The app's own `.env` is not changed: the Compose settings win over it in the container, so the project still runs
-  the old way too. Migrations of existing code stay your call.
+- The app's own `.env` is not changed. The container gets only what `.env` can't know (the hosts, the ports, the
+  stack's user), and the stack's database takes the name `.env` asks for. Migrations of existing code stay your
+  call.
+- **Tests keep their own database.** A setting in the container's environment would win over `phpunit.xml` and point
+  the tests at the development database, so only the settings above are there. A test database that `phpunit.xml`
+  names on the same server (MySQL for FULLTEXT search, say) is made in the stack; Laravel's default, SQLite in
+  memory, needs nothing. A new Laravel app gets the stack's settings in its own `.env` for the same reason.
+- **Scripts** from `composer.json` run in the app's container (Scripts page), so they use the stack's PHP and
+  database. `composer dev` is not needed there: the stack runs the app and its queue worker.
 
 ## Phones and emulators without Android Studio
 
