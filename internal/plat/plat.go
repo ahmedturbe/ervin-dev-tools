@@ -369,15 +369,27 @@ var (
 // Paths -----------------------------------------------------------------------------------------------------------
 
 // fold is a path as the file system compares it: macOS and Windows ignore letter case by default.
+// realPath resolves symlinks as Python's os.path.realpath does: for a path that does not exist (yet), the folder
+// above it that does is resolved and the missing rest is kept. filepath.EvalSymlinks alone gives up on such a path,
+// so a new folder inside /var/folders/… (macOS: /private/var/…) or C:\Users\RUNNER~1 (Windows: the long name) would
+// look as if it were somewhere else.
+func realPath(path string) string {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		return real
+	}
+	parent := filepath.Dir(path)
+	if parent == path {
+		return path
+	}
+	return filepath.Join(realPath(parent), filepath.Base(path))
+}
+
 func fold(path string) string {
 	abs, err := filepath.Abs(path)
 	if err == nil {
 		path = abs
 	}
-	if real, err := filepath.EvalSymlinks(path); err == nil {
-		path = real
-	}
-	path = filepath.Clean(path)
+	path = realPath(filepath.Clean(path))
 	if Mac || Windows {
 		path = strings.ToLower(path)
 	}

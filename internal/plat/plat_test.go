@@ -87,3 +87,20 @@ func TestInsideAndSameFolder(t *testing.T) {
 		t.Error("SameFolder")
 	}
 }
+
+func TestInsideAFolderThatIsNotThereYet(t *testing.T) {
+	root := t.TempDir()
+	real := filepath.Join(root, "real")
+	os.MkdirAll(real, 0o755)
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skip("no symlinks here:", err)
+	}
+	// The home folder reached through a symlink (macOS: /var → /private/var), a backup folder not made yet.
+	if !Inside(filepath.Join(link, "backups", "new"), real) || !Inside(filepath.Join(real, "backups"), link) {
+		t.Error("a missing folder below a symlink is inside the symlink's target")
+	}
+	if Inside(filepath.Join(root, "other", "new"), link) {
+		t.Error("a missing folder elsewhere is not inside")
+	}
+}
