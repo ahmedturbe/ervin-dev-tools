@@ -4,7 +4,7 @@ about: Something doesn't work
 ---
 
 **System:** (e.g. macOS 15.2 on Apple silicon, Windows 11 24H2, Ubuntu 24.04)
-**Python:** (`python3 --version`)
+**Version:** (`edt --version`)
 **Started from:** (the launcher, or `edt` in a terminal)
 **Container engine:** (Docker Engine, Colima, Docker in WSL, Podman, Docker Desktop…)
 
@@ -13,4 +13,4 @@ about: Something doesn't work
 **What you expected**
 
 **What the page or the log said**
-(macOS launcher: `~/Library/Logs/ervin-dev-tools.log`)
+(Started from a terminal, `edt` prints its errors there.)

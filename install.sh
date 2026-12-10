@@ -112,7 +112,8 @@ fetch() { # fetch <asset> <into folder>: curl from the release; gh for a private
   exit 1
 }
 
-if [ -n "$HERE" ] && { [ -x "$HERE/edt" ] || [ -d "$HERE/Ervin Dev Tools.app" ]; }; then
+# An unpacked archive: the app and its icon. (A source checkout with a built ./edt has no icon.svg next to it.)
+if [ -n "$HERE" ] && { { [ -x "$HERE/edt" ] && [ -f "$HERE/icon.svg" ]; } || [ -d "$HERE/Ervin Dev Tools.app" ]; }; then
   SOURCE="$HERE"
 else
   if [ "$SYSTEM" = Darwin ]; then

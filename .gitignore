@@ -1,7 +1,6 @@
-__pycache__/
-*.pyc
 .DS_Store
 /build/
 /dist/
-*.egg-info/
-.venv/
+/edt
+/edt.exe
+__pycache__/

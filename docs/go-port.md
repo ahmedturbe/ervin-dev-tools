@@ -59,7 +59,7 @@ JS, CSS) and the JSON API stay the same, so `tests/smoke.py` checks that the Go 
 | Project setup | core/blueprint.py, api/wizard.py | internal/blueprint, internal/omap | done (wizard and preview answers equal to Python on four folders and 18 forms; test_blueprint.py ported: 25 Go tests; Compose accepts the written file) |
 | Go unit tests (port of tests/test_*.py) | tests/ | *_test.go | done (every Python test file ported; `go test -race ./...` clean) |
 | Own window | (Chrome `--app` mode) | cmd/edt (window_native.go) | done on Linux (Wails v3.1, GTK3 / WebKitGTK 4.1: opens, hides on close, shows again on the next start, quits with the server); the Windows build compiles from Linux; macOS untested |
-| Installers, CI (setup-go), release builds + checksums, Mac/Windows notes | install.sh, install.ps1, ci.yml | install.sh, install.ps1, tools/package.sh, ci.yml, release.yml | written; Linux checked locally (package.sh linux-amd64 and cross build; install.sh from a download with the checksum, a wrong checksum refused, from an unpacked archive, --remove); macOS and Windows: first CI run |
+| Installers, CI (setup-go), release builds + checksums, Mac/Windows notes | install.sh, install.ps1, ci.yml | install.sh, install.ps1, tools/package.sh, ci.yml, release.yml | done (CI installs the packed app on Linux, macOS and Windows; first tests by hand on Linux and Windows). The Python code was removed after this; it stays at tag v0.1.0 |
 
 Notes for whoever continues:
 - A big module registers its routes in its own package (`api.Route` in `init`) and is imported with `_` in cmd/edt.
